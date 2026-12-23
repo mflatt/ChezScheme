@@ -1487,8 +1487,11 @@ By default, `load-shared-object` is not supported, even with
 dynamic-linking support (`-s MAIN_MODULE=1`), so that
 `load-shared-object` can load an Emscripten "side module" and so that
 `(load-shared-object #f)` makes the executable's own exported C
-functions available. Use `emcc -s SIDE_MODULE=1` to compile a side
-module, and compile with `-pthread` when Chez Scheme is configured
+functions available. Emscripten exports only functions that are
+compiled as position-independent code, so `--emdlopen` also adds
+`-fPIC` to `CFLAGS`; that makes the Chez Scheme C API, such as
+`Scons`, available to side modules. Use `emcc -s SIDE_MODULE=1` to
+compile a side module, and compile with `-pthread` when Chez Scheme is configured
 with `--threads`. The side module must be available in Emscripten's
 virtual filesystem, for example by adding `--embed-file <path>@<name>`
 to `LDFLAGS` when configuring. Dynamic linking makes the executable
@@ -1503,6 +1506,28 @@ particular, with the default JSPI mode, all objects are compiled with
 "libkernel.a" must use that flag, too. The console support in
 "c/em-console.c", "c/em-node.js", and "c/em-page.html" is not part of
 "libkernel.a".
+
+To run tests, configure with `--emnodefs`. That option links the
+executable with Emscripten's NODEFS support and "c/em-nodefs.js",
+which, when running in Node, mounts each top-level directory of the
+host filesystem at the same path in Emscripten's virtual filesystem,
+keeps the current directory in sync with the host's, and copies the
+host's environment variables. Test targets such as `make test-one` and
+`make test` then run the mats in Node. The mats see `(embedded?)` as
+true, and `*scheme*` is a command that runs "scheme.js" in Node.
+Since `open-process-ports` cannot start a subprocess, but Emscripten
+implements `system` in Node, the mats' `separate-eval` and similar
+helpers use `system` with files for input and output, and tests that
+need a subprocess with ports are skipped. Tests in "ftype.ms" that
+compile C code are also skipped. The "foreign.ms" tests run only
+when Chez Scheme is also configured with `--enable-libffi` and
+`--emdlopen`, in which case "foreign1.so" is compiled as a side
+module; tests there that deliberately call a C function using the
+wrong type are skipped, because WebAssembly traps on such a call.
+Emscripten's default C stack is small (64 KB), which limits the depth
+of nested callbacks through `foreign-callable`, so "foreign.ms" uses a
+smaller depth when embedded; add `-s STACK_SIZE=<bytes>` to `LDFLAGS`
+to allow deeper nesting.
 
 # Changing the Version Number
 
