@@ -537,7 +537,7 @@
                                 0
                                 chunklets)])
           (cond
-            [(fx> count 256)
+            [(and (fx> count 256) (getenv "PBCHUNK_SKIP_LARGE")) ; TEMPORARY experiment
              ;; this many chunklets suggests that compilation is not productive,
              ;; so just show the disassembly
              (emit-c o "/* (too many entry points) */\n")

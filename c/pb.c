@@ -112,6 +112,7 @@ static ptr S_pbwasm_take_hot(void);
 static ptr S_pbwasm_install(ptr bv, ptr out);
 static ptr S_pbwasm_release(ptr index);
 static ptr S_pbwasm_available(void);
+static ptr S_pbwasm_chunks_address(void);
 
 /* Chunk indices that were used for run-time chunks and then released,
    kept as a stack; the table slot for a released index stays in
@@ -137,6 +138,7 @@ void S_pbwasm_init(void) {
   Sforeign_symbol("(cs)pbwasm_take_hot", (void *)S_pbwasm_take_hot);
   Sforeign_symbol("(cs)pbwasm_release", (void *)S_pbwasm_release);
   Sforeign_symbol("(cs)pbwasm_available", (void *)S_pbwasm_available);
+  Sforeign_symbol("(cs)pbwasm_chunks_address", (void *)S_pbwasm_chunks_address);
   Sforeign_symbol("(cs)pbwasm_initial_mode", (void *)S_pbwasm_initial_mode);
 }
 
@@ -266,6 +268,12 @@ static ptr S_pbwasm_release(ptr index) {
   pbwasm_clear_slot((int)(uptr)chunks[i]);
 
   return Strue;
+}
+
+/* Returns the address of the variable that holds the `chunks` array,
+   so that translated code can call another chunk directly */
+static ptr S_pbwasm_chunks_address(void) {
+  return Sunsigned((uptr)&chunks);
 }
 
 /* Returns the number of chunk indices that remain available. */

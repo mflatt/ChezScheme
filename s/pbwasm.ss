@@ -447,6 +447,7 @@
       (let ([v (hashtable-keys ht)])
         (vector-sort! fx< v)
         v)))
+  (define code-bytes (fx+ (item-off (fx- n 1)) instr-bytes))
   (define n-entries (length entries))
   (define n-blocks (vector-length leaders))
   (define n-targets (fx+ n-entries n-blocks))
@@ -486,6 +487,27 @@
         (ev! (list 'exit s (fx> extra 0)))
         (set L-ret)
         (emit-store-regs (store-set s))
+        (when chain?
+          ;; If the target is a `pb-chunk` instruction, call its chunk
+          ;; directly, instead of returning to the interpreter to do that
+          (get L-ret) (mem #x28 0) (set L-t0)
+          (get L-t0) (i32 #xFF) (op #x71) (i32 (constant pb-chunk)) (op #x46)
+          (op #x04) (op #x40)
+          (when local-chain?
+            ;; target in this code object: go to its entry stub
+            (get L-ret) (get L-base) (op #x6B) (i32 code-bytes) (op #x49)
+            (op #x04) (op #x40)
+            (get L-ret) (set L-ip)
+            (get L-t0) (i32 8) (op #x76) (i32 #xFF) (op #x71) (set L-pc)
+            (op #x0C) (uleb o (fx+ (loop-depth) 2))
+            (op #x0B))
+          (get L-ms) (get L-ret)
+          (get L-t0) (i32 8) (op #x76) (i32 #xFF) (op #x71)
+          (i32 chunks-address) (mem #x28 0)
+          (get L-t0) (i32 16) (op #x76) (i32 2) (op #x74) (op #x6A)
+          (mem #x28 0)
+          (op #x13) (uleb o 0) (uleb o 0) ; return_call_indirect
+          (op #x0B))
         (get L-ret)
         (op #x0F)))
     (define (emit-exit-at off)
@@ -893,6 +915,11 @@
 (define take-hot (kernel-procedure "(cs)pbwasm_take_hot" ()))
 (define available (kernel-procedure "(cs)pbwasm_available" ()))
 (define release (kernel-procedure "(cs)pbwasm_release" (scheme-object)))
+(define chunks-address (if kernel-supported?
+                           ((foreign-procedure "(cs)pbwasm_chunks_address" () scheme-object))
+                           0))
+(define chain? (not (getenv "PBWASM_NOCHAIN"))) ; TEMPORARY, for measuring
+(define local-chain? (not (getenv "PBWASM_NOLOCAL"))) ; TEMPORARY, for measuring
 
 (define stopped? #f) ; set when installation fails
 (define recording? #f)
