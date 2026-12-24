@@ -50,6 +50,8 @@ static instruction_t *call_from; static void *call_to;
 
 #define COMMON_INSTR(x) x: doi_ ## x(instr); break;
 
+#ifndef WASM32 /* see "wasm.c" */
+
 void S_pb_interp(ptr tc, void *bytecode) {
   machine_state * RESTRICT_PTR ms = (machine_state *)&PBREGS(tc, 0); /* assumes fields are together in `tc` */
   instruction_t *ip = (instruction_t *)bytecode, *next_ip, instr;
@@ -499,6 +501,8 @@ void S_pb_interp(ptr tc, void *bytecode) {
     ip = next_ip;
   }
 }
+
+#endif /* !WASM32 */
 
 ptr *S_get_call_arena(ptr tc) {
   return &PBCALLARENA(tc, 0);

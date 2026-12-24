@@ -196,7 +196,37 @@
               [else (sorry! 'coerce-opnd "unexpected operand ~s" a)])]
            [else (sorry! 'coerce-opnd "cannot coerce ~s to ~s" a aty*)]))]))
 
+  ;; For wasm32, `live-regs` is a list of registers that are live at
+  ;; the jump, or #f if unknown; when known, the jump is preceded by a
+  ;; marker that tells "wasm32-gen.ss" which registers to keep
   (define md-handle-jump
+    (case-lambda
+     [(t) (md-handle-jump* t)]
+     [(t live-regs)
+      (let-values ([(etree tail) (md-handle-jump* t)])
+        (if live-regs
+            (values (cons etree
+                          (with-output-language (L15d Effect)
+                            `(asm ,null-info ,(asm-live-mark (live-regs->mark live-regs)))))
+                    tail)
+            (values etree tail)))]))
+
+  ;; A live mark has bits 0-15 for registers and bits 16-23 for fp
+  ;; registers. The mark always includes the reserved registers, which
+  ;; also makes the mark nonzero, and %ac0, %xp, and %cp, which can be
+  ;; used implicitly: a jump through a symbol's `pvalue` can reach the
+  ;; handler for a non-procedure, which expects the symbol in %xp. Code
+  ;; that is reached by a jump never expects a value in %ts or %td
+  ;; unless the jump lists it as live.
+  (define live-regs->mark
+    (lambda (regs)
+      (fold-left (lambda (mask r)
+                   (let ([i (reg-mdinfo r)])
+                     (fxior mask (fxsll 1 (if (eq? (reg-type r) 'fp) (fx+ i 16) i)))))
+                 #x13F
+                 regs)))
+
+  (define md-handle-jump*
     (lambda (t)
       (with-output-language (L15d Tail)
         (define long-form
@@ -610,7 +640,7 @@
                      asm-fpop-2 asm-fpsqrt asm-c-simple-call
                      asm-return asm-c-return asm-size asm-nop
                      asm-enter asm-foreign-call asm-foreign-callable
-                     asm-kill
+                     asm-kill asm-live-mark
                      signed16?)
 
   (define ax-register?
@@ -662,6 +692,7 @@
            #'(emit-op op x ...))])))
 
   (define-op nop     nop-op)
+  (define-op livemark livemark-op)
   (define-op literal literal-op)
 
   (define-op mov   mov-op (constant pb-i->i))
@@ -754,6 +785,13 @@
       (emit-code (op code*)
         (constant pb-nop))))
   
+  ;; a `nop` with a payload, which is meaningful only to "wasm32-gen.ss"
+  (define livemark-op
+    (lambda (op mask code*)
+      (emit-code (op mask code*)
+        (constant pb-nop)
+        mask)))
+
   (define literal-op
     (lambda (op dest code*)
       (emit-code (op dest code*)
@@ -1592,6 +1630,11 @@
   (define asm-kill
     (lambda (code* dest)
       code*))
+
+  (define asm-live-mark
+    (lambda (mask)
+      (lambda (code*)
+        (emit livemark mask code*))))
 
   (define asm-nop
     (lambda ()
