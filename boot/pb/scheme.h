@@ -227,6 +227,7 @@ EXPORT void Sunlock_object(ptr);
 EXPORT int Slocked_objectp(ptr);
 EXPORT void Sforeign_symbol(const char *, void *);
 EXPORT void Sregister_symbol(const char *, void *);
+EXPORT void * Sforeign_lookup(const char *);
 
 /* Support for calls into Scheme */
 EXPORT ptr Scall0(ptr);
@@ -236,7 +237,7 @@ EXPORT ptr Scall3(ptr, ptr, ptr, ptr);
 EXPORT void Sinitframe(iptr);
 EXPORT void Sput_arg(iptr, ptr);
 EXPORT ptr Scall(ptr, iptr);
-#define Sforeign_callable_entry_point(x) TO_PTR(Svector_ref(x, 2))
+#define Sforeign_callable_entry_point(x) ((void (*)(void))TO_VOIDP(Sunsigned_value(Svector_ref(x, 2))))
 EXPORT ptr Sforeign_callable_code_object(void*);
 
 /* Customization support. */

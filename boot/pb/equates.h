@@ -368,7 +368,7 @@ typedef uint64_t U64;
 #define machine_type_a6ob 0x29
 #define machine_type_a6osx 0x21
 #define machine_type_a6s2 0x2D
-#define machine_type_alist ((0 . any) (1 . pb) (2 . tpb) (3 . pb32l) (4 . tpb32l) (5 . pb32b) (6 . tpb32b) (7 . pb64l) (8 . tpb64l) (9 . pb64b) (10 . tpb64b) (11 . i3nt) (12 . ti3nt) (13 . i3osx) (14 . ti3osx) (15 . i3le) (16 . ti3le) (17 . i3fb) (18 . ti3fb) (19 . i3ob) (20 . ti3ob) (21 . i3nb) (22 . ti3nb) (23 . i3s2) (24 . ti3s2) (25 . i3qnx) (26 . ti3qnx) (27 . i3gnu) (28 . ti3gnu) (29 . a6gnu) (30 . ta6gnu) (31 . a6nt) (32 . ta6nt) (33 . a6osx) (34 . ta6osx) (35 . a6ios) (36 . ta6ios) (37 . a6le) (38 . ta6le) (39 . a6fb) (40 . ta6fb) (41 . a6ob) (42 . ta6ob) (43 . a6nb) (44 . ta6nb) (45 . a6s2) (46 . ta6s2) (47 . ppc32osx) (48 . tppc32osx) (49 . ppc32le) (50 . tppc32le) (51 . ppc32fb) (52 . tppc32fb) (53 . ppc32ob) (54 . tppc32ob) (55 . ppc32nb) (56 . tppc32nb) (57 . arm32le) (58 . tarm32le) (59 . arm32fb) (60 . tarm32fb) (61 . arm32ob) (62 . tarm32ob) (63 . arm32nb) (64 . tarm32nb) (65 . arm64nt) (66 . tarm64nt) (67 . arm64osx) (68 . tarm64osx) (69 . arm64ios) (70 . tarm64ios) (71 . arm64le) (72 . tarm64le) (73 . arm64fb) (74 . tarm64fb) (75 . arm64ob) (76 . tarm64ob) (77 . arm64nb) (78 . tarm64nb) (79 . rv64le) (80 . trv64le) (81 . rv64fb) (82 . trv64fb) (83 . rv64ob) (84 . trv64ob) (85 . rv64nb) (86 . trv64nb) (87 . la64le) (88 . tla64le) (89 . a6hk) (90 . ta6hk) (91 . armv7le) (92 . tarmv7le))
+#define machine_type_alist ((0 . any) (1 . pb) (2 . tpb) (3 . pb32l) (4 . tpb32l) (5 . pb32b) (6 . tpb32b) (7 . pb64l) (8 . tpb64l) (9 . pb64b) (10 . tpb64b) (11 . i3nt) (12 . ti3nt) (13 . i3osx) (14 . ti3osx) (15 . i3le) (16 . ti3le) (17 . i3fb) (18 . ti3fb) (19 . i3ob) (20 . ti3ob) (21 . i3nb) (22 . ti3nb) (23 . i3s2) (24 . ti3s2) (25 . i3qnx) (26 . ti3qnx) (27 . i3gnu) (28 . ti3gnu) (29 . a6gnu) (30 . ta6gnu) (31 . a6nt) (32 . ta6nt) (33 . a6osx) (34 . ta6osx) (35 . a6ios) (36 . ta6ios) (37 . a6le) (38 . ta6le) (39 . a6fb) (40 . ta6fb) (41 . a6ob) (42 . ta6ob) (43 . a6nb) (44 . ta6nb) (45 . a6s2) (46 . ta6s2) (47 . ppc32osx) (48 . tppc32osx) (49 . ppc32le) (50 . tppc32le) (51 . ppc32fb) (52 . tppc32fb) (53 . ppc32ob) (54 . tppc32ob) (55 . ppc32nb) (56 . tppc32nb) (57 . arm32le) (58 . tarm32le) (59 . arm32fb) (60 . tarm32fb) (61 . arm32ob) (62 . tarm32ob) (63 . arm32nb) (64 . tarm32nb) (65 . arm64nt) (66 . tarm64nt) (67 . arm64osx) (68 . tarm64osx) (69 . arm64ios) (70 . tarm64ios) (71 . arm64le) (72 . tarm64le) (73 . arm64fb) (74 . tarm64fb) (75 . arm64ob) (76 . tarm64ob) (77 . arm64nb) (78 . tarm64nb) (79 . rv64le) (80 . trv64le) (81 . rv64fb) (82 . trv64fb) (83 . rv64ob) (84 . trv64ob) (85 . rv64nb) (86 . trv64nb) (87 . la64le) (88 . tla64le) (89 . a6hk) (90 . ta6hk) (91 . armv7le) (92 . tarmv7le) (93 . wasm32) (94 . twasm32))
 #define machine_type_any 0x0
 #define machine_type_arm32fb 0x3B
 #define machine_type_arm32le 0x39
@@ -392,7 +392,7 @@ typedef uint64_t U64;
 #define machine_type_i3qnx 0x19
 #define machine_type_i3s2 0x17
 #define machine_type_la64le 0x57
-#define machine_type_limit 0x5D
+#define machine_type_limit 0x5F
 #define machine_type_name pb
 #define machine_type_pb 0x1
 #define machine_type_pb32b 0x5
@@ -454,6 +454,8 @@ typedef uint64_t U64;
 #define machine_type_trv64le 0x50
 #define machine_type_trv64nb 0x56
 #define machine_type_trv64ob 0x54
+#define machine_type_twasm32 0x5E
+#define machine_type_wasm32 0x5D
 #define mask_any_stencil_vector 0x1F
 #define mask_bignum 0x1F
 #define mask_bignum_sign 0x20
@@ -1199,6 +1201,7 @@ typedef uint64_t U64;
 #define tc_trap_disp 0x78
 #define tc_ts_disp 0x90
 #define tc_virtual_registers_disp 0xB0
+#define tc_wasm32_seen_disp 0x7D0
 #define tc_winders_disp 0x170
 #define tc_xp_disp 0x80
 #define tc_yp_disp 0x88
@@ -1325,6 +1328,7 @@ typedef uint64_t U64;
 #define vspace_symbol 0x0
 #define vspaces_count 0x9
 #define vspaces_offsets_count 0x8
+#define wasm32_seen_count 0x0
 #define wchar_bits 0x20
 
 /* constants from declare-c-entries */
@@ -1582,7 +1586,7 @@ typedef uint64_t U64;
 #define VFASLHEADER_SINGLETONREF_COUNT(x) (*((uptr *)TO_VOIDP((uptr)(x)+104)))
 
 /* machine types */
-#define machine_type_names {"any", "pb", "tpb", "pb32l", "tpb32l", "pb32b", "tpb32b", "pb64l", "tpb64l", "pb64b", "tpb64b", "i3nt", "ti3nt", "i3osx", "ti3osx", "i3le", "ti3le", "i3fb", "ti3fb", "i3ob", "ti3ob", "i3nb", "ti3nb", "i3s2", "ti3s2", "i3qnx", "ti3qnx", "i3gnu", "ti3gnu", "a6gnu", "ta6gnu", "a6nt", "ta6nt", "a6osx", "ta6osx", "a6ios", "ta6ios", "a6le", "ta6le", "a6fb", "ta6fb", "a6ob", "ta6ob", "a6nb", "ta6nb", "a6s2", "ta6s2", "ppc32osx", "tppc32osx", "ppc32le", "tppc32le", "ppc32fb", "tppc32fb", "ppc32ob", "tppc32ob", "ppc32nb", "tppc32nb", "arm32le", "tarm32le", "arm32fb", "tarm32fb", "arm32ob", "tarm32ob", "arm32nb", "tarm32nb", "arm64nt", "tarm64nt", "arm64osx", "tarm64osx", "arm64ios", "tarm64ios", "arm64le", "tarm64le", "arm64fb", "tarm64fb", "arm64ob", "tarm64ob", "arm64nb", "tarm64nb", "rv64le", "trv64le", "rv64fb", "trv64fb", "rv64ob", "trv64ob", "rv64nb", "trv64nb", "la64le", "tla64le", "a6hk", "ta6hk", "armv7le", "tarmv7le"}
+#define machine_type_names {"any", "pb", "tpb", "pb32l", "tpb32l", "pb32b", "tpb32b", "pb64l", "tpb64l", "pb64b", "tpb64b", "i3nt", "ti3nt", "i3osx", "ti3osx", "i3le", "ti3le", "i3fb", "ti3fb", "i3ob", "ti3ob", "i3nb", "ti3nb", "i3s2", "ti3s2", "i3qnx", "ti3qnx", "i3gnu", "ti3gnu", "a6gnu", "ta6gnu", "a6nt", "ta6nt", "a6osx", "ta6osx", "a6ios", "ta6ios", "a6le", "ta6le", "a6fb", "ta6fb", "a6ob", "ta6ob", "a6nb", "ta6nb", "a6s2", "ta6s2", "ppc32osx", "tppc32osx", "ppc32le", "tppc32le", "ppc32fb", "tppc32fb", "ppc32ob", "tppc32ob", "ppc32nb", "tppc32nb", "arm32le", "tarm32le", "arm32fb", "tarm32fb", "arm32ob", "tarm32ob", "arm32nb", "tarm32nb", "arm64nt", "tarm64nt", "arm64osx", "tarm64osx", "arm64ios", "tarm64ios", "arm64le", "tarm64le", "arm64fb", "tarm64fb", "arm64ob", "tarm64ob", "arm64nb", "tarm64nb", "rv64le", "trv64le", "rv64fb", "trv64fb", "rv64ob", "trv64ob", "rv64nb", "trv64nb", "la64le", "tla64le", "a6hk", "ta6hk", "armv7le", "tarmv7le", "wasm32", "twasm32"}
 
 /* allocation-space names */
 #define alloc_space_names "new", "impure", "symbol", "port", "pure", "cont", "code", "p-tobj", "ip-rec", "ip-tobj", "closure", "im-impure", "cnt-pure", "cnt-impure", "weakpr", "emph", "ref-array", "data", "im-data", "empty"
@@ -1667,6 +1671,7 @@ typedef uint64_t U64;
 #define TRAP(x) (*((xptr *)TO_VOIDP((uptr)(x)+120)))
 #define TS(x) (*((xptr *)TO_VOIDP((uptr)(x)+144)))
 #define VIRTUALREGISTERS(x,i) (((ptr *)TO_VOIDP((uptr)(x)+176))[i])
+#define WASM32SEEN(x,i) (((uptr *)TO_VOIDP((uptr)(x)+2000))[i])
 #define WINDERS(x) (*((ptr *)TO_VOIDP((uptr)(x)+368)))
 #define XP(x) (*((xptr *)TO_VOIDP((uptr)(x)+128)))
 #define YP(x) (*((xptr *)TO_VOIDP((uptr)(x)+136)))
