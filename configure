@@ -119,6 +119,7 @@ empetite=no
 emasyncify=no
 emdlopen=no
 emnodefs=no
+wasm=no
 android=no
 crossCompile=no
 moreBootFiles=
@@ -330,12 +331,25 @@ while [ $# != 0 ] ; do
       pbarch=yes
       ;;
     --emscripten)
-      emscripten=yes
-      CC_FOR_BUILD="${CC}"
-      CC="emcc"
-      LD="emld"
-      AR="emar"
-      RANLIB="emranlib"
+      if [ $emscripten = no ] ; then
+          emscripten=yes
+          CC_FOR_BUILD="${CC}"
+          CC="emcc"
+          LD="emld"
+          AR="emar"
+          RANLIB="emranlib"
+      fi
+      ;;
+    --wasm)
+      wasm=yes
+      if [ $emscripten = no ] ; then
+          emscripten=yes
+          CC_FOR_BUILD="${CC}"
+          CC="emcc"
+          LD="emld"
+          AR="emar"
+          RANLIB="emranlib"
+      fi
       ;;
     --x86-64-v*)
       x86_64_level=`echo $1 | sed -e 's/^--x86-64-v//'`
@@ -555,7 +569,35 @@ if [ $pbarch = yes ] ; then
     pb=yes
 fi
 
+if [ $wasm = yes ] ; then
+    if [ $pb = yes -o $pbarch = yes ] ; then
+        echo "Don't combine --wasm with --pb or --pbarch"
+        exit 1
+    fi
+    if [ "$m" != "" ] ; then
+        echo "Don't combine --wasm with -m or --machine"
+        exit 1
+    fi
+    if [ "$emasyncify" = yes ] ; then
+        echo "--wasm does not support --emasyncify"
+        exit 1
+    fi
+    if [ "$bits" = "" ] ; then
+        bits=32
+    fi
+    if [ "$bits" != 32 ] ; then
+        echo "--wasm does not currently support --$bits"
+        exit 1
+    fi
+    if [ "$threads" = yes ] ; then
+        wasmm=twasm$bits
+    else
+        wasmm=wasm$bits
+    fi
+fi
+
 if [ $emscripten = yes ] ; then
+    # machine type is pb, unless `--wasm` replaces it below
     pb=yes
     bits=32
     if [ "$m" != "" ] ; then
@@ -670,6 +712,10 @@ if [ $pbarch = yes ] ; then
     fi
 fi
 
+if [ $wasm = yes ] ; then
+    m=$wasmm
+fi
+
 if [ "$flagsm" = "" ] ; then
     flagsm=$defaultflagsm
 fi
@@ -686,7 +732,7 @@ else
 fi
 
 if [ "$w" = "" ] ; then
-    if [ $emscripten = yes ] ; then
+    if [ $emscripten = yes -a "$wasm" != "yes" ] ; then
         w=em-$mboot
     else
         w=$mboot
@@ -731,7 +777,8 @@ if [ "$help" = "yes" ]; then
   echo "  --32|--64                         specify 32/64-bit version ($bits)"
   echo "  --pb                              specify pb (portable bytecode) version"
   echo "  --pbarch                          specify pb with inferred word and endianness"
-  echo "  --emscripten                      build via emscripten (\"em\" tool prefix)"
+  echo "  --emscripten                      build via emscripten (\"em\" tool prefix), pb unless --wasm"
+  echo "  --wasm                            compile Scheme to WebAssembly, implies --emscripten"
   echo "  --x86-64-v<level>                 configure a6 code generation; see below"
   echo "  --cross                           build host to bootstrap target"
   echo "  --disable-x11                     disable X11 support"
@@ -1158,6 +1205,11 @@ case "${flagsmuni}" in
         if [ "$emdlopen" = yes ]; then
             # Dynamic linking, where the main module exports all symbols
             mdlinkflags="${mdlinkflags} -s MAIN_MODULE=1"
+        fi
+        if [ "$m" = wasm32 -o "$m" = twasm32 ]; then
+            # Compiled Scheme code is added to the function table, and it
+            # uses tail calls
+            mdlinkflags="${mdlinkflags} -s ALLOW_TABLE_GROWTH=1"
         fi
         if [ "$libffi" = yes ]; then
             # libffi closures are added to the function table, and libffi's

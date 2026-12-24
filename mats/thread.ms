@@ -1367,16 +1367,23 @@
                 (loop))))))
     '(3.4 -4))
   ($thread-check)
-  (begin
-    (load-shared-object (let ([p (find-source "foreign1.so")])
-                          p
-                          (if (or (path-absolute? p)
-                                  (not (equal? "" (path-parent p))))
+  ;; "foreign1.so" is not available in some Emscripten builds, and
+  ;; with Emscripten, a thread that is created after loading a library
+  ;; fails, and a library is available only in the main thread
+  (or (not (file-exists? (find-source "foreign1.so")))
+      (embedded?)
+      (begin
+        (load-shared-object (let ([p (find-source "foreign1.so")])
                               p
-                              ;; specify relative to current directory:
-                              (path-build "." p))))
-    #t)
-  (equal?
+                              (if (or (path-absolute? p)
+                                      (not (equal? "" (path-parent p))))
+                                  p
+                                  ;; specify relative to current directory:
+                                  (path-build "." p))))
+        #t))
+  (or (not (file-exists? (find-source "foreign1.so")))
+      (embedded?)
+   (equal?
     (let ()
       (define ff-locked-incr! (foreign-procedure "locked_incr" ((* iptr)) boolean))
       (define ff-locked-decr! (foreign-procedure "locked_decr" ((* iptr)) boolean))
@@ -1420,7 +1427,7 @@
               (begin
                 (condition-wait c m)
                 (loop))))))
-    '(3.4 -4))
+    '(3.4 -4)))
   ($thread-check)
   (eqv?
     (let ()

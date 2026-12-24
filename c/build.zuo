@@ -67,6 +67,9 @@
       [(glob-match? "pb*" arch)
        (cons "PORTABLE_BYTECODE"
              "pb.c")]
+      [(string=? arch "wasm32")
+       (cons "WASM32"
+             "pb.c")]
       [else (error "unrecognized arch")]))
   (define cpu (car cpu+arch.c))
   (define arch.c (cdr cpu+arch.c))

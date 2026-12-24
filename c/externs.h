@@ -452,6 +452,14 @@ extern NORETURN void S_longjmp(void *b, int v);
 /* pb.c */
 extern void S_pb_interp(ptr tc, void *bytecode);
 extern ptr *S_get_call_arena(ptr tc);
+# ifdef WASM32
+extern void S_wasm32_note_code(ptr co);
+extern void S_wasm32_install_pending(ptr tc);
+extern void S_wasm32_install_codes(ptr *codes, iptr n);
+#  ifdef PTHREADS
+extern void S_wasm32_sync_callables(void);
+#  endif
+# endif
 #endif
 
 #ifdef WIN32

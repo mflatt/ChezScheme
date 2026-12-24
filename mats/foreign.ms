@@ -254,7 +254,7 @@
       (error? (load-shared-object 3))
     )
    ]
-  [(pb pb32l pb32b pb64l pb64b tpb tpb32l tpb32b tpb64l tpb64b)
+  [(pb pb32l pb32b pb64l pb64b tpb tpb32l tpb32b tpb64l tpb64b wasm32 twasm32)
    (mat load-shared-object
      (file-exists? foreign1.so)
      (begin (load-shared-object foreign1.so) #t)
@@ -3655,7 +3655,7 @@
         [(i3osx ti3osx a6osx ta6osx ppc32osx tppc32osx arm64osx tarm64osx
                 a6ios ta6ios arm64ios tarm64ios)
          '(load-shared-object "libc.dylib")]
-        [(pb pb32l pb32b pb64l pb64b tpb tpb32l tpb32b tpb64l tpb64b)
+        [(pb pb32l pb32b pb64l pb64b tpb tpb32l tpb32b tpb64l tpb64b wasm32 twasm32)
          (if (embedded?)
              '(load-shared-object #f) ; C library is part of the executable
              '(let ([try-load (lambda (path)
@@ -4126,6 +4126,9 @@
   (error? (foreign-callable __collect_safe (lambda () #f) () wstring))
   (begin
     (define $can-collect-safe? (and (threaded?) (foreign-procedure "(cs)collect_safe_supported" () boolean)))
+    ;; With Emscripten, a library loaded by `load-shared-object` is
+    ;; available only in the main thread
+    (define $foreign1-in-other-threads? (not (embedded?)))
     (define-ftype thread-callback-T (function __collect_safe (double) double))
     (define (call-with-thread-callback cb-proc proc)
       (let* ([exception #f]
@@ -4159,7 +4162,7 @@
           call-in-unknown-thread-1))
     (define call-in-unknown-thread-3
       ;; Call in a truly unknown thread:
-      (if (and (threaded?) ($can-collect-safe?))
+      (if (and (threaded?) ($can-collect-safe?) $foreign1-in-other-threads?)
           (let ([call (foreign-procedure "call_in_unknown_thread"
                                          ((* thread-callback-T) double int boolean boolean)
                                          double)])
@@ -4172,7 +4175,7 @@
       ;; In an truly unknown thread, but also using `__collect_safe` to
       ;; deactivate the current thread instead of using `Sdeactivate_thread`
       ;; within the foreign function:
-      (if (and (threaded?) ($can-collect-safe?))
+      (if (and (threaded?) ($can-collect-safe?) $foreign1-in-other-threads?)
           (let ([call (foreign-procedure __collect_safe "call_in_unknown_thread"
                                          ((* thread-callback-T) double int boolean boolean)
                                          double)])
@@ -4206,6 +4209,7 @@
   ;; should fail, because deactivating a thread first locks the
   ;; current code object.
   (or (not (threaded?))
+      (not $foreign1-in-other-threads?)
       (let ([m (make-mutex)]
             [exception #f]
             [done? #f]
@@ -4239,6 +4243,7 @@
   ;; threads trigger a GC
   (or (not (threaded?))
       (not ($can-collect-safe?))
+      (not $foreign1-in-other-threads?)
       (let ([old-max (maximum-memory-bytes)])
         (let ([call (foreign-procedure __collect_safe
                                        "call_in_many_unknown_threads" (uptr int int)

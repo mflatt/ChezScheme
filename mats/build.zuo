@@ -247,10 +247,12 @@
   (define options-t (input-data-target 'options (relevant-config opt default-options)))
 
   ;; With Emscripten, "foreign1.so" can be built as a side module
-  ;; if the executable supports `dlopen` and libffi:
+  ;; if the executable supports `dlopen` and either libffi or direct
+  ;; compilation to WebAssembly:
   (define foreign1? (or (not emscripten?)
                         (and (equal? (lookup 'emDlopen) "yes")
-                             (equal? (lookup 'enablelibffi) "yes"))))
+                             (or (equal? (lookup 'enablelibffi) "yes")
+                                 (member (lookup 'm) '("wasm32" "twasm32"))))))
 
   (define skipped-mat-names
     (if foreign1?

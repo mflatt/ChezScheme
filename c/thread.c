@@ -124,6 +124,10 @@ ptr S_create_thread_object(const char *who, ptr p_tc) {
 
   CCHAIN(tc) = Snil;
 
+#ifdef WASM32
+  WASM32SEEN(tc, 0) = 0; /* see "pb.c" */
+#endif
+
   WINDERS(tc) = Snil;
   ATTACHMENTS(tc) = Snil;
   HANDLERSTACK(tc) = Sfalse;
@@ -197,6 +201,10 @@ IBOOL Sactivate_thread(void) { /* create or reactivate current thread */
    /* borrow base thread to clone */
     thread = S_create_thread_object("Sactivate_thread", TO_PTR(S_G.thread_context));
     s_thread_setspecific(S_tc_key, TO_VOIDP(THREADTC(thread)));
+#ifdef WASM32
+    /* so that the thread can call existing callables */
+    S_wasm32_sync_callables();
+#endif
     return 1;
   } else {
     reactivate_thread(tc)
