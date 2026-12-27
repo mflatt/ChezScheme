@@ -125,7 +125,7 @@ ptr S_create_thread_object(const char *who, ptr p_tc) {
   CCHAIN(tc) = Snil;
 
 #ifdef WASM32
-  WASM32SEEN(tc, 0) = 0; /* see "pb.c" */
+  WASM32SEEN(tc, 0) = 0; /* see "wasm.c" */
 #endif
 
   WINDERS(tc) = Snil;

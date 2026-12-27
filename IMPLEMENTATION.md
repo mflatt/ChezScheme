@@ -1542,7 +1542,7 @@ callables (which exist at first in only one thread) must not be added
 to the end of the table. Instead, the `configure` script adds
 `-s TABLE_BASE=<n>` to reserve table slots 1 through <n>-1 for
 callables, which limits the number of callables that can exist at
-once. See "c/pb.c" for `twasm32`, and see "c/em-table.js" and
+once. See "c/wasm.c" for `twasm32`, and see "c/em-table.js" and
 "c/ffi.c" for `tpb32l` with libffi.
 
 To link the generated "libkernel.a" into a different executable, use
@@ -1639,7 +1639,7 @@ literal, which the GC relocates in place. Offsets into the pb code are
 mapped to the new layout as Wasm is generated, and then relocations
 that refer to code in the same unit and return-point offsets recorded
 for the inspector are adjusted. When code is created by `fasl-read` or
-`compile`, the kernel (in "pb.c") collects the new function bodies
+`compile`, the kernel (in "wasm.c") collects the new function bodies
 into a module, instantiates it, adds its functions to the function
 table, and writes a dispatch word at each entry point: the function's
 table index shifted left by 12, plus the entry's index within its
@@ -1704,7 +1704,7 @@ The functions of an installed batch are a module that occupies a
 contiguous range of table slots, and the kernel tracks every installed
 code object that is not in the static generation. The collector
 reports which tracked code objects survive (see `S_wasm32_collect_codes`
-in "pb.c"), and when none of a module's code objects survive, the
+in "wasm.c"), and when none of a module's code objects survive, the
 module's slots are cleared, so that WebAssembly can reclaim the
 module's instance, and the slots are reused for later modules.
 
@@ -1738,7 +1738,7 @@ where the code object's Scheme code expects them, runs that code via
 arena. Wasm functions do not have closures, so the kernel instantiates
 a small module with the stub for each callable that it creates from
 the code object, where the stub refers to the callable's immobile
-vector (see `S_ffi_closure` in "pb.c") as an imported global.
+vector (see `S_ffi_closure` in "wasm.c") as an imported global.
 
 For `twasm32`, memory is shared among threads (each an Emscripten
 pthread in a Web Worker), but a WebAssembly function table cannot be

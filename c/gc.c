@@ -1976,7 +1976,7 @@ static void forward_or_bwp(NO_DIRTY_NEWSPACE_UNUSED thread_gc *tgc, NO_DIRTY_NEW
 
 #ifdef WASM32
 /* Reports whether a code object survives, like a weak reference: see
-   `S_wasm32_collect_codes` in "pb.c" */
+   `S_wasm32_collect_codes` in "wasm.c" */
 static ptr wasm32_code_survivor(ptr co, IGEN *g) {
   seginfo *si = SegInfo(ptr_get_segment(co));
   if (!si->old_space) {

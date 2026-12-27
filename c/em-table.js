@@ -1,6 +1,6 @@
 // Replacement for part of Emscripten's function-table management, added via
 // `--js-library` for a pb build that uses libffi and threads. (For twasm32,
-// "pb.c" manages callables.)
+// "wasm.c" manages callables.)
 //
 // Each thread has its own function table, and a function pointer is an index
 // into the table. Emscripten's dynamic linker keeps function pointers

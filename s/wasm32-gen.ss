@@ -37,9 +37,8 @@
 ;; dispatch word at each entry point: the table index of the entry's
 ;; piece shifted left by 12 bits, combined with the entry's index
 ;; within the piece (so a piece has at most 4095 entries). A jump to
-;; an address in
-;; Scheme code reads the word at that address and tail-calls the
-;; function with the address. A function computes its
+;; an address in Scheme code reads the word at that address and
+;; tail-calls the function with the address. A function computes its
 ;; code object's location from the address that it receives, so code
 ;; can be moved by the GC or copied without being retranslated.
 ;;
@@ -48,14 +47,15 @@
 ;; those registers are passed as arguments, and the thread context's
 ;; copies are stale; other registers are passed in the thread context.
 ;; A function with multiple entries gets the entry index by reading
-;; the dispatch word again. A function returns 0 only to return to C (via the `pb-return`
-;; instruction); otherwise, all transfers are tail calls. The type
-;; section of every module starts the same way: type 0 is the function
-;; type, and type 1+i is the type for pb call prototype i; the kernel
-;; gets those types from "equates.h". A foreign call that does not
-;; match a prototype uses a type that the code object lists among its
-;; extra types; the kernel adds those to the module's type section and
-;; patches the references in its copy of the function bodies.
+;; the dispatch word again. A function returns 0 only to return to C
+;; (via the `pb-return` instruction); otherwise, all transfers are
+;; tail calls. The type section of every module starts the same way:
+;; type 0 is the function type, and type 1+i is the type for pb call
+;; prototype i; the kernel gets those types from "equates.h". A
+;; foreign call that does not match a prototype uses a type that the
+;; code object lists among its extra types; the kernel adds those to
+;; the module's type section and patches the references in its copy of
+;; the function bodies.
 ;;
 ;; Entry points are the start of the code, return points (after an rp
 ;; header), and any address that is the target of a relocation from
@@ -110,9 +110,71 @@
       (let ([n (bitwise-and n #xFFFFFFFF)])
         (if (>= n #x80000000) (- n #x100000000) n)))
 
+    (define FUNC #x60)
     (define I32 #x7F)
     (define I64 #x7E)
     (define F64 #x7C)
+
+    ;; Wasm instructions, using the names in the WebAssembly
+    ;; specification. The form `(wasm-op name)` expands to the opcode for
+    ;; `name`, and `(wasm-op emit name)` calls `emit` on each byte for an
+    ;; instruction that may have a prefix byte. A name is matched as a
+    ;; symbol, since `if` and others also have bindings, and an unknown
+    ;; name is a syntax error.
+    (define-syntax wasm-op
+      (lambda (x)
+        (define instructions
+          '(;; control
+            [unreachable #x00] [block #x02] [loop #x03] [if #x04] [else #x05]
+            [end #x0B] [br #x0C] [br_table #x0E] [return #x0F]
+            [call_indirect #x11] [return_call #x12] [return_call_indirect #x13]
+            ;; block type for no results, used after `block`, `loop`, or `if`
+            [void #x40]
+            ;; variables
+            [local.get #x20] [local.set #x21] [local.tee #x22] [global.get #x23]
+            ;; memory
+            [i32.load #x28] [i64.load #x29] [f32.load #x2A] [f64.load #x2B]
+            [i32.load8_s #x2C] [i32.load8_u #x2D] [i32.load16_s #x2E]
+            [i32.load16_u #x2F] [i32.store #x36] [i64.store #x37]
+            [f32.store #x38] [f64.store #x39] [i32.store8 #x3A]
+            [i32.store16 #x3B]
+            ;; constants
+            [i32.const #x41] [i64.const #x42]
+            ;; comparisons
+            [i32.eqz #x45] [i32.eq #x46] [i32.ne #x47] [i32.lt_s #x48]
+            [i32.lt_u #x49] [i32.gt_s #x4A] [i32.gt_u #x4B] [i32.le_s #x4C]
+            [i32.ge_s #x4E] [i32.ge_u #x4F] [i64.ne #x52] [f64.eq #x61]
+            [f64.lt #x63] [f64.le #x65]
+            ;; arithmetic
+            [i32.add #x6A] [i32.sub #x6B] [i32.mul #x6C] [i32.div_s #x6D]
+            [i32.and #x71] [i32.or #x72] [i32.xor #x73] [i32.shl #x74]
+            [i32.shr_s #x75] [i32.shr_u #x76] [i64.mul #x7E] [i64.and #x83]
+            [i64.or #x84] [i64.shl #x86] [i64.shr_u #x88] [f64.sqrt #x9F]
+            [f64.add #xA0] [f64.sub #xA1] [f64.mul #xA2] [f64.div #xA3]
+            ;; conversions
+            [i32.wrap_i64 #xA7] [i64.extend_i32_s #xAC] [i64.extend_i32_u #xAD]
+            [f32.demote_f64 #xB6] [f64.convert_i32_s #xB7]
+            [f64.promote_f32 #xBB] [i32.reinterpret_f32 #xBC]
+            [i64.reinterpret_f64 #xBD] [f32.reinterpret_i32 #xBE]
+            [f64.reinterpret_i64 #xBF] [i32.extend8_s #xC0]
+            [i32.extend16_s #xC1]
+            ;; instructions with a prefix byte
+            [i32.trunc_sat_f64_s #xFC #x02] [memory.copy #xFC #x0A]
+            [table.size #xFC #x10] [atomic.fence #xFE #x03]
+            [i32.atomic.rmw.add #xFE #x1E] [i32.atomic.rmw.cmpxchg #xFE #x48]))
+        (define (lookup name)
+          (cond
+            [(assq (syntax->datum name) instructions) => cdr]
+            [else (syntax-error name "unknown Wasm instruction")]))
+        (syntax-case x ()
+          [(_ name)
+           (let ([bytes (lookup #'name)])
+             (unless (null? (cdr bytes))
+               (syntax-error #'name "not a single-byte Wasm instruction"))
+             (datum->syntax #'name (car bytes)))]
+          [(_ emit name)
+           (with-syntax ([(byte ...) (datum->syntax #'name (lookup #'name))])
+             #'(begin (emit byte) ...))])))
 
     ;; ------------------------------------------------------------
     ;; Instruction decoding
@@ -132,15 +194,21 @@
     (define n-regs (constant pb-reg-count))
     (define n-fpregs (constant pb-fpreg-count))
 
-    ;; A table from opcode to a description: (kind . details)
+    ;; A table from opcode to a description: (kind . details), where a
+    ;; detail `(op name)` is the Wasm opcode for `name`
     (define op-table (make-vector 256 #f))
+
+    (define-syntax op-detail
+      (syntax-rules (op)
+        [(_ (op name)) (wasm-op name)]
+        [(_ detail) 'detail]))
 
     (define-syntax define-ops
       (syntax-rules ()
-        [(_ [op kind detail ...] ...)
+        [(_ [pb-op kind detail ...] ...)
          (define op-table-initialized
            (begin
-             (vector-set! op-table (constant op) (list 'kind 'detail ...))
+             (vector-set! op-table (constant pb-op) (list 'kind (op-detail detail) ...))
              ...
              #t))]))
 
@@ -165,28 +233,28 @@
       [pb-mov-pb-i-i-bits->d-bits mov i-i-bits->d-bits]
       [pb-mov-pb-d-lo-bits->i-bits mov d-lo-bits->i-bits]
       [pb-mov-pb-d-hi-bits->i-bits mov d-hi-bits->i-bits]
-      [pb-bin-op-pb-no-signal-pb-add-pb-register binop #x6A reg]
-      [pb-bin-op-pb-no-signal-pb-add-pb-immediate binop #x6A imm]
-      [pb-bin-op-pb-no-signal-pb-sub-pb-register binop #x6B reg]
-      [pb-bin-op-pb-no-signal-pb-sub-pb-immediate binop #x6B imm]
-      [pb-bin-op-pb-no-signal-pb-mul-pb-register binop #x6C reg]
-      [pb-bin-op-pb-no-signal-pb-mul-pb-immediate binop #x6C imm]
-      [pb-bin-op-pb-no-signal-pb-div-pb-register binop #x6D reg]
-      [pb-bin-op-pb-no-signal-pb-div-pb-immediate binop #x6D imm]
-      [pb-bin-op-pb-no-signal-pb-and-pb-register binop #x71 reg]
-      [pb-bin-op-pb-no-signal-pb-and-pb-immediate binop #x71 imm]
-      [pb-bin-op-pb-no-signal-pb-ior-pb-register binop #x72 reg]
-      [pb-bin-op-pb-no-signal-pb-ior-pb-immediate binop #x72 imm]
-      [pb-bin-op-pb-no-signal-pb-xor-pb-register binop #x73 reg]
-      [pb-bin-op-pb-no-signal-pb-xor-pb-immediate binop #x73 imm]
-      [pb-bin-op-pb-no-signal-pb-lsl-pb-register binop #x74 reg]
-      [pb-bin-op-pb-no-signal-pb-lsl-pb-immediate binop #x74 imm]
-      [pb-bin-op-pb-no-signal-pb-lsr-pb-register binop #x76 reg]
-      [pb-bin-op-pb-no-signal-pb-lsr-pb-immediate binop #x76 imm]
-      [pb-bin-op-pb-no-signal-pb-asr-pb-register binop #x75 reg]
-      [pb-bin-op-pb-no-signal-pb-asr-pb-immediate binop #x75 imm]
-      [pb-bin-op-pb-no-signal-pb-lslo-pb-register binop #x74 reg]
-      [pb-bin-op-pb-no-signal-pb-lslo-pb-immediate binop #x74 imm]
+      [pb-bin-op-pb-no-signal-pb-add-pb-register binop (op i32.add) reg]
+      [pb-bin-op-pb-no-signal-pb-add-pb-immediate binop (op i32.add) imm]
+      [pb-bin-op-pb-no-signal-pb-sub-pb-register binop (op i32.sub) reg]
+      [pb-bin-op-pb-no-signal-pb-sub-pb-immediate binop (op i32.sub) imm]
+      [pb-bin-op-pb-no-signal-pb-mul-pb-register binop (op i32.mul) reg]
+      [pb-bin-op-pb-no-signal-pb-mul-pb-immediate binop (op i32.mul) imm]
+      [pb-bin-op-pb-no-signal-pb-div-pb-register binop (op i32.div_s) reg]
+      [pb-bin-op-pb-no-signal-pb-div-pb-immediate binop (op i32.div_s) imm]
+      [pb-bin-op-pb-no-signal-pb-and-pb-register binop (op i32.and) reg]
+      [pb-bin-op-pb-no-signal-pb-and-pb-immediate binop (op i32.and) imm]
+      [pb-bin-op-pb-no-signal-pb-ior-pb-register binop (op i32.or) reg]
+      [pb-bin-op-pb-no-signal-pb-ior-pb-immediate binop (op i32.or) imm]
+      [pb-bin-op-pb-no-signal-pb-xor-pb-register binop (op i32.xor) reg]
+      [pb-bin-op-pb-no-signal-pb-xor-pb-immediate binop (op i32.xor) imm]
+      [pb-bin-op-pb-no-signal-pb-lsl-pb-register binop (op i32.shl) reg]
+      [pb-bin-op-pb-no-signal-pb-lsl-pb-immediate binop (op i32.shl) imm]
+      [pb-bin-op-pb-no-signal-pb-lsr-pb-register binop (op i32.shr_u) reg]
+      [pb-bin-op-pb-no-signal-pb-lsr-pb-immediate binop (op i32.shr_u) imm]
+      [pb-bin-op-pb-no-signal-pb-asr-pb-register binop (op i32.shr_s) reg]
+      [pb-bin-op-pb-no-signal-pb-asr-pb-immediate binop (op i32.shr_s) imm]
+      [pb-bin-op-pb-no-signal-pb-lslo-pb-register binop (op i32.shl) reg]
+      [pb-bin-op-pb-no-signal-pb-lslo-pb-immediate binop (op i32.shl) imm]
       [pb-bin-op-pb-signal-pb-add-pb-register sigop add reg]
       [pb-bin-op-pb-signal-pb-add-pb-immediate sigop add imm]
       [pb-bin-op-pb-signal-pb-sub-pb-register sigop sub reg]
@@ -197,69 +265,69 @@
       [pb-bin-op-pb-signal-pb-subz-pb-immediate sigop subz imm]
       [pb-bin-op-pb-signal-pb-subp-pb-register sigop subp reg]
       [pb-bin-op-pb-signal-pb-subp-pb-immediate sigop subp imm]
-      [pb-cmp-op-pb-eq-pb-register cmp #x46 reg]
-      [pb-cmp-op-pb-eq-pb-immediate cmp #x46 imm]
-      [pb-cmp-op-pb-lt-pb-register cmp #x48 reg]
-      [pb-cmp-op-pb-lt-pb-immediate cmp #x48 imm]
-      [pb-cmp-op-pb-gt-pb-register cmp #x4A reg]
-      [pb-cmp-op-pb-gt-pb-immediate cmp #x4A imm]
-      [pb-cmp-op-pb-le-pb-register cmp #x4C reg]
-      [pb-cmp-op-pb-le-pb-immediate cmp #x4C imm]
-      [pb-cmp-op-pb-ge-pb-register cmp #x4E reg]
-      [pb-cmp-op-pb-ge-pb-immediate cmp #x4E imm]
-      [pb-cmp-op-pb-ab-pb-register cmp #x4B reg]
-      [pb-cmp-op-pb-ab-pb-immediate cmp #x4B imm]
-      [pb-cmp-op-pb-bl-pb-register cmp #x49 reg]
-      [pb-cmp-op-pb-bl-pb-immediate cmp #x49 imm]
+      [pb-cmp-op-pb-eq-pb-register cmp (op i32.eq) reg]
+      [pb-cmp-op-pb-eq-pb-immediate cmp (op i32.eq) imm]
+      [pb-cmp-op-pb-lt-pb-register cmp (op i32.lt_s) reg]
+      [pb-cmp-op-pb-lt-pb-immediate cmp (op i32.lt_s) imm]
+      [pb-cmp-op-pb-gt-pb-register cmp (op i32.gt_s) reg]
+      [pb-cmp-op-pb-gt-pb-immediate cmp (op i32.gt_s) imm]
+      [pb-cmp-op-pb-le-pb-register cmp (op i32.le_s) reg]
+      [pb-cmp-op-pb-le-pb-immediate cmp (op i32.le_s) imm]
+      [pb-cmp-op-pb-ge-pb-register cmp (op i32.ge_s) reg]
+      [pb-cmp-op-pb-ge-pb-immediate cmp (op i32.ge_s) imm]
+      [pb-cmp-op-pb-ab-pb-register cmp (op i32.gt_u) reg]
+      [pb-cmp-op-pb-ab-pb-immediate cmp (op i32.gt_u) imm]
+      [pb-cmp-op-pb-bl-pb-register cmp (op i32.lt_u) reg]
+      [pb-cmp-op-pb-bl-pb-immediate cmp (op i32.lt_u) imm]
       [pb-cmp-op-pb-cs-pb-register cmp cs reg]
       [pb-cmp-op-pb-cs-pb-immediate cmp cs imm]
       [pb-cmp-op-pb-cc-pb-register cmp cc reg]
       [pb-cmp-op-pb-cc-pb-immediate cmp cc imm]
-      [pb-fp-bin-op-pb-add-pb-register fpbinop #xA0]
-      [pb-fp-bin-op-pb-sub-pb-register fpbinop #xA1]
-      [pb-fp-bin-op-pb-mul-pb-register fpbinop #xA2]
-      [pb-fp-bin-op-pb-div-pb-register fpbinop #xA3]
+      [pb-fp-bin-op-pb-add-pb-register fpbinop (op f64.add)]
+      [pb-fp-bin-op-pb-sub-pb-register fpbinop (op f64.sub)]
+      [pb-fp-bin-op-pb-mul-pb-register fpbinop (op f64.mul)]
+      [pb-fp-bin-op-pb-div-pb-register fpbinop (op f64.div)]
       [pb-un-op-pb-not-pb-register not reg]
       [pb-un-op-pb-not-pb-immediate not imm]
       [pb-fp-un-op-pb-sqrt-pb-register fpsqrt]
-      [pb-fp-cmp-op-pb-eq-pb-register fpcmp #x61]
-      [pb-fp-cmp-op-pb-lt-pb-register fpcmp #x63]
-      [pb-fp-cmp-op-pb-le-pb-register fpcmp #x65]
+      [pb-fp-cmp-op-pb-eq-pb-register fpcmp (op f64.eq)]
+      [pb-fp-cmp-op-pb-lt-pb-register fpcmp (op f64.lt)]
+      [pb-fp-cmp-op-pb-le-pb-register fpcmp (op f64.le)]
       [pb-rev-op-pb-int16-pb-register rev int16]
       [pb-rev-op-pb-uint16-pb-register rev uint16]
       [pb-rev-op-pb-int32-pb-register rev uint32] ; same as uint32 for 32-bit registers
       [pb-rev-op-pb-uint32-pb-register rev uint32]
       [pb-rev-op-pb-int64-pb-register rev uint32] ; ditto
-      [pb-ld-op-pb-int8-pb-register ld #x2C i reg]
-      [pb-ld-op-pb-int8-pb-immediate ld #x2C i imm]
-      [pb-ld-op-pb-uint8-pb-register ld #x2D i reg]
-      [pb-ld-op-pb-uint8-pb-immediate ld #x2D i imm]
-      [pb-ld-op-pb-int16-pb-register ld #x2E i reg]
-      [pb-ld-op-pb-int16-pb-immediate ld #x2E i imm]
-      [pb-ld-op-pb-uint16-pb-register ld #x2F i reg]
-      [pb-ld-op-pb-uint16-pb-immediate ld #x2F i imm]
-      [pb-ld-op-pb-int32-pb-register ld #x28 i reg]
-      [pb-ld-op-pb-int32-pb-immediate ld #x28 i imm]
-      [pb-ld-op-pb-uint32-pb-register ld #x28 i reg]
-      [pb-ld-op-pb-uint32-pb-immediate ld #x28 i imm]
-      [pb-ld-op-pb-int64-pb-register ld #x28 i reg]
-      [pb-ld-op-pb-int64-pb-immediate ld #x28 i imm]
-      [pb-ld-op-pb-double-pb-register ld #x2B d reg]
-      [pb-ld-op-pb-double-pb-immediate ld #x2B d imm]
-      [pb-ld-op-pb-single-pb-register ld #x2A s reg]
-      [pb-ld-op-pb-single-pb-immediate ld #x2A s imm]
-      [pb-st-op-pb-int8-pb-register st #x3A i reg]
-      [pb-st-op-pb-int8-pb-immediate st #x3A i imm]
-      [pb-st-op-pb-int16-pb-register st #x3B i reg]
-      [pb-st-op-pb-int16-pb-immediate st #x3B i imm]
-      [pb-st-op-pb-int32-pb-register st #x36 i reg]
-      [pb-st-op-pb-int32-pb-immediate st #x36 i imm]
-      [pb-st-op-pb-int64-pb-register st #x36 i reg]
-      [pb-st-op-pb-int64-pb-immediate st #x36 i imm]
-      [pb-st-op-pb-double-pb-register st #x39 d reg]
-      [pb-st-op-pb-double-pb-immediate st #x39 d imm]
-      [pb-st-op-pb-single-pb-register st #x38 s reg]
-      [pb-st-op-pb-single-pb-immediate st #x38 s imm]
+      [pb-ld-op-pb-int8-pb-register ld (op i32.load8_s) i reg]
+      [pb-ld-op-pb-int8-pb-immediate ld (op i32.load8_s) i imm]
+      [pb-ld-op-pb-uint8-pb-register ld (op i32.load8_u) i reg]
+      [pb-ld-op-pb-uint8-pb-immediate ld (op i32.load8_u) i imm]
+      [pb-ld-op-pb-int16-pb-register ld (op i32.load16_s) i reg]
+      [pb-ld-op-pb-int16-pb-immediate ld (op i32.load16_s) i imm]
+      [pb-ld-op-pb-uint16-pb-register ld (op i32.load16_u) i reg]
+      [pb-ld-op-pb-uint16-pb-immediate ld (op i32.load16_u) i imm]
+      [pb-ld-op-pb-int32-pb-register ld (op i32.load) i reg]
+      [pb-ld-op-pb-int32-pb-immediate ld (op i32.load) i imm]
+      [pb-ld-op-pb-uint32-pb-register ld (op i32.load) i reg]
+      [pb-ld-op-pb-uint32-pb-immediate ld (op i32.load) i imm]
+      [pb-ld-op-pb-int64-pb-register ld (op i32.load) i reg]
+      [pb-ld-op-pb-int64-pb-immediate ld (op i32.load) i imm]
+      [pb-ld-op-pb-double-pb-register ld (op f64.load) d reg]
+      [pb-ld-op-pb-double-pb-immediate ld (op f64.load) d imm]
+      [pb-ld-op-pb-single-pb-register ld (op f32.load) s reg]
+      [pb-ld-op-pb-single-pb-immediate ld (op f32.load) s imm]
+      [pb-st-op-pb-int8-pb-register st (op i32.store8) i reg]
+      [pb-st-op-pb-int8-pb-immediate st (op i32.store8) i imm]
+      [pb-st-op-pb-int16-pb-register st (op i32.store16) i reg]
+      [pb-st-op-pb-int16-pb-immediate st (op i32.store16) i imm]
+      [pb-st-op-pb-int32-pb-register st (op i32.store) i reg]
+      [pb-st-op-pb-int32-pb-immediate st (op i32.store) i imm]
+      [pb-st-op-pb-int64-pb-register st (op i32.store) i reg]
+      [pb-st-op-pb-int64-pb-immediate st (op i32.store) i imm]
+      [pb-st-op-pb-double-pb-register st (op f64.store) d reg]
+      [pb-st-op-pb-double-pb-immediate st (op f64.store) d imm]
+      [pb-st-op-pb-single-pb-register st (op f32.store) s reg]
+      [pb-st-op-pb-single-pb-immediate st (op f32.store) s imm]
       [pb-b-op-pb-fals-pb-register b-reg fals]
       [pb-b-op-pb-fals-pb-immediate b-imm fals]
       [pb-b-op-pb-true-pb-register b-reg true]
@@ -304,7 +372,7 @@
                       (sorry! 'wasm32 "unknown prototype ~s" proto)))))
 
     ;; Helper functions, as pointers in an array whose address is
-    ;; imported as global 0; keep in sync with "pb.c"
+    ;; imported as global 0; keep in sync with "wasm.c"
     (define helper-interp 0)       ; S_pb_interp(tc, code)
     (define helper-ffi-call 1)     ; S_ffi_call(types, proc, arena)
     (define helper-resync 2)       ; with threads, for a slot beyond the thread's table
@@ -494,7 +562,7 @@
     ;; A callable's code object includes a "stub": a function with the
     ;; callable's C type, which the kernel instantiates for each
     ;; callable made from the code object, importing the callable's
-    ;; immobile vector (see `S_ffi_closure` in "pb.c") as global 1. The
+    ;; immobile vector (see `S_ffi_closure` in "wasm.c") as global 1. The
     ;; stub moves its arguments to the call arena as laid out by
     ;; `do-types/arena` in "pb.ss", runs the callable's code (which
     ;; reads the arguments from the arena and leaves its result there),
@@ -522,38 +590,44 @@
                                        (car (compound-layout (if (box? t) (unbox t) t))))]
                       [(use-stack?) (or (and result-as-arg? (not sret?))
                                         (ormap (lambda (a) (memq (car (car a)) '(ref skip))) args))])
-          (define (op b) (put-u8 o b))
-          (define (get l) (op #x20) (uleb o l))
-          (define (set l) (op #x21) (uleb o l))
-          (define (i32 n) (op #x41) (sleb o (s32 n)))
-          (define (mem opcode offset) (op opcode) (uleb o 0) (uleb o offset))
+          (define (op-byte b) (put-u8 o b))
+          (define-syntax op
+            (syntax-rules ()
+              [(_ name) (wasm-op op-byte name)]))
+          (define (get l) (op local.get) (uleb o l))
+          (define (set l) (op local.set) (uleb o l))
+          (define (i32 n) (op i32.const) (sleb o (s32 n)))
+          (define (mem-op opcode offset) (op-byte opcode) (uleb o 0) (uleb o offset))
+          (define-syntax mem
+            (syntax-rules ()
+              [(_ name offset) (mem-op (wasm-op name) offset)]))
           (define (call-helper proto helper)
-            (op #x23) (uleb o 0) ; global.get helpers
-            (mem #x28 (fx* helper 4))
-            (op #x11) (uleb o (type-index proto)) (uleb o 0))
+            (op global.get) (uleb o 0) ; helpers
+            (mem i32.load (fx* helper 4))
+            (op call_indirect) (uleb o (type-index proto)) (uleb o 0))
           (define (alloc size) ; leaves the address on the stack
             (i32 (round-up (fxmax size 8) 8))
             (call-helper '(uptr uptr) helper-stack-alloc))
           (define (load-scalar t offset) ; address on stack
             (cond
-              [(typerep=? t (constant ffi-typerep-sint8)) (mem #x2C offset)]
-              [(typerep=? t (constant ffi-typerep-uint8)) (mem #x2D offset)]
-              [(typerep=? t (constant ffi-typerep-sint16)) (mem #x2E offset)]
-              [(typerep=? t (constant ffi-typerep-uint16)) (mem #x2F offset)]
-              [(eqv? (wasm-type t) I64) (mem #x29 offset)]
-              [(eqv? (wasm-type t) F32) (mem #x2A offset)]
-              [(eqv? (wasm-type t) F64) (mem #x2B offset)]
-              [else (mem #x28 offset)]))
+              [(typerep=? t (constant ffi-typerep-sint8)) (mem i32.load8_s offset)]
+              [(typerep=? t (constant ffi-typerep-uint8)) (mem i32.load8_u offset)]
+              [(typerep=? t (constant ffi-typerep-sint16)) (mem i32.load16_s offset)]
+              [(typerep=? t (constant ffi-typerep-uint16)) (mem i32.load16_u offset)]
+              [(eqv? (wasm-type t) I64) (mem i64.load offset)]
+              [(eqv? (wasm-type t) F32) (mem f32.load offset)]
+              [(eqv? (wasm-type t) F64) (mem f64.load offset)]
+              [else (mem i32.load offset)]))
           (define (store-scalar t offset) ; address and value on stack
             (case (scalar-layout t)
-              [(1) (mem #x3A offset)]
-              [(2) (mem #x3B offset)]
+              [(1) (mem i32.store8 offset)]
+              [(2) (mem i32.store16 offset)]
               [else
                (cond
-                 [(eqv? (wasm-type t) I64) (mem #x37 offset)]
-                 [(eqv? (wasm-type t) F32) (mem #x38 offset)]
-                 [(eqv? (wasm-type t) F64) (mem #x39 offset)]
-                 [else (mem #x36 offset)])]))
+                 [(eqv? (wasm-type t) I64) (mem i64.store offset)]
+                 [(eqv? (wasm-type t) F32) (mem f32.store offset)]
+                 [(eqv? (wasm-type t) F64) (mem f64.store offset)]
+                 [else (mem i32.store offset)])]))
           ;; pushes the C value of argument `a` with type `t`, returning
           ;; #t if it's a float promoted to a double
           (define (push-arg a t)
@@ -567,7 +641,7 @@
               [else
                (get (cdr (or (assq a param-of) (sorry! 'wasm32 "missing argument"))))
                #f]))
-          (uleb o 1) (uleb o 5) (op I32) ; locals
+          (uleb o 1) (uleb o 5) (op-byte I32) ; locals
           (when adjust-active?
             (call-helper '(uptr) helper-callable-activate)
             (set L-state))
@@ -581,42 +655,42 @@
             (get L-arena)
             (cond
               [sret? (get 0)]
-              [else (alloc result-size) (op #x22) (uleb o L-ret)]) ; local.tee
-            (mem #x36 0))
+              [else (alloc result-size) (op local.tee) (uleb o L-ret)])
+            (mem i32.store 0))
           (for-each
            (lambda (a)
              (let ([c (car a)] [off (cadr a)])
                (case (car c)
-                 [(skip) (get L-arena) (get L-sp) (mem #x36 off)]
-                 [(copy) (get L-arena) (push-arg a (constant ffi-typerep-pointer)) (mem #x36 off)]
+                 [(skip) (get L-arena) (get L-sp) (mem i32.store off)]
+                 [(copy) (get L-arena) (push-arg a (constant ffi-typerep-pointer)) (mem i32.store off)]
                  [(ref)
                   ;; spill the value to the stack, and pass its address
                   (let ([t (cadr c)])
                     (alloc (car (compound-layout (let ([t (cadddr a)]) (if (box? t) (unbox t) t)))))
                     (set L-tmp)
                     (get L-tmp)
-                    (when (push-arg a t) (op #xB6)) ; f32.demote_f64
+                    (when (push-arg a t) (op f32.demote_f64))
                     (store-scalar t 0)
-                    (get L-arena) (get L-tmp) (mem #x36 off))]
+                    (get L-arena) (get L-tmp) (mem i32.store off))]
                  [else ; scalar
                   (let ([t (cadr c)])
                     (get L-arena)
                     (let ([promoted? (push-arg a t)])
                       (cond
                         [(typerep=? t (constant ffi-typerep-float))
-                         (unless promoted? (op #xBB)) ; f64.promote_f32
-                         (mem #x39 off)]
-                        [(eqv? (wasm-type t) I64) (mem #x37 off)]
-                        [(eqv? (wasm-type t) F64) (mem #x39 off)]
+                         (unless promoted? (op f64.promote_f32))
+                         (mem f64.store off)]
+                        [(eqv? (wasm-type t) I64) (mem i64.store off)]
+                        [(eqv? (wasm-type t) F64) (mem f64.store off)]
                         [else
                          (cond
-                           [(typerep=? t (constant ffi-typerep-sint8)) (op #xC0)]
-                           [(typerep=? t (constant ffi-typerep-uint8)) (i32 #xFF) (op #x71)]
-                           [(typerep=? t (constant ffi-typerep-sint16)) (op #xC1)]
-                           [(typerep=? t (constant ffi-typerep-uint16)) (i32 #xFFFF) (op #x71)])
-                         (mem #x36 off)])))])))
+                           [(typerep=? t (constant ffi-typerep-sint8)) (op i32.extend8_s)]
+                           [(typerep=? t (constant ffi-typerep-uint8)) (i32 #xFF) (op i32.and)]
+                           [(typerep=? t (constant ffi-typerep-sint16)) (op i32.extend16_s)]
+                           [(typerep=? t (constant ffi-typerep-uint16)) (i32 #xFFFF) (op i32.and)])
+                         (mem i32.store off)])))])))
            args)
-          (op #x23) (uleb o 1) ; global.get vector
+          (op global.get) (uleb o 1) ; vector
           (call-helper '(void uptr) helper-callable-invoke)
           ;; push the result, which stays on the stack through the
           ;; remaining calls
@@ -626,18 +700,18 @@
               [else
                (get L-arena)
                (cond
-                 [(typerep=? res-scalar (constant ffi-typerep-float)) (mem #x2B 0) (op #xB6)]
-                 [(eqv? (wasm-type res-scalar) I64) (mem #x29 0)]
-                 [(eqv? (wasm-type res-scalar) F64) (mem #x2B 0)]
-                 [else (mem #x28 0)])]))
+                 [(typerep=? res-scalar (constant ffi-typerep-float)) (mem f64.load 0) (op f32.demote_f64)]
+                 [(eqv? (wasm-type res-scalar) I64) (mem i64.load 0)]
+                 [(eqv? (wasm-type res-scalar) F64) (mem f64.load 0)]
+                 [else (mem i32.load 0)])]))
           (when use-stack?
             (get L-sp)
             (call-helper '(void uptr) helper-stack-restore))
           (when adjust-active?
             (get L-state)
             (call-helper '(void uptr) helper-callable-deactivate))
-          (op #x0B)
-          (values (append (list #x60 (length params)) params (list (length results)) results)
+          (op end)
+          (values (append (list FUNC (length params)) params (list (length results)) results)
                   (bytevector->u8-list (get-bytes))))))
 
     ;; Finds the type description of a callable, which "pb.ss" loads
@@ -694,7 +768,7 @@
 
     ;; With threads, memory is shared, so `inc`, `lock`, and `cas` use
     ;; atomic instructions, and compiled code is in table 1 (and C
-    ;; functions are in table 0); see "pb.c"
+    ;; functions are in table 0); see "wasm.c"
     (define threaded? (if-feature pthreads #t #f))
     (define code-table (if threaded? 1 0))
 
@@ -1308,7 +1382,7 @@
                 [(null? c) (sorry! 'wasm32 "missing branch target ~s" f)]
                 [(equal? (car c) f) d]
                 [else (loop (cdr c) (fx+ d 1))])))
-          (define (br f) (op #x0C) (uleb o (depth-of f)))
+          (define (br f) (op br) (uleb o (depth-of f)))
           (define (next-site!) (let ([s site]) (set! site (fx+ s 1)) s))
           ;; registers that can be live at the next exit, from a live mark
           (define live-mask -1)
@@ -1316,13 +1390,20 @@
           (define (store-set s) (if an (vector-ref (car an) s) 0))
           (define (reload-set s) (if an (vector-ref (cadr an) s) 0))
           (define (load-set t) (if an (vector-ref (caddr an) t) 0))
-          (define (op b) (put-u8 o b))
-          (define (get l) (op #x20) (uleb o l))
-          (define (set l) (op #x21) (uleb o l))
-          (define (i32 n) (op #x41) (sleb o (s32 n)))
-          (define (mem opcode offset) (op opcode) (uleb o 0) (uleb o offset)) ; alignment hint 0
-          (define (atomic opcode) (op #xFE) (uleb o opcode) (uleb o 2) (uleb o 0)) ; i32, natural alignment
-          (define mem/a mem)
+          (define (op-byte b) (put-u8 o b))
+          (define-syntax op
+            (syntax-rules ()
+              [(_ name) (wasm-op op-byte name)]))
+          (define (get l) (op local.get) (uleb o l))
+          (define (set l) (op local.set) (uleb o l))
+          (define (i32 n) (op i32.const) (sleb o (s32 n)))
+          (define (mem-op opcode offset) (op-byte opcode) (uleb o 0) (uleb o offset)) ; alignment hint 0
+          (define-syntax mem
+            (syntax-rules ()
+              [(_ name offset) (mem-op (wasm-op name) offset)]))
+          (define-syntax atomic ; i32, natural alignment
+            (syntax-rules ()
+              [(_ name) (begin (op name) (uleb o 2) (uleb o 0))]))
           (define (get-r k) (ev! (cons 'use (bit k))) (get (R k)))
           (define (set-r k) (ev! (cons 'def (bit k))) (set (R k)))
           (define (get-f k) (ev! (cons 'use (bit (fx+ n-regs k)))) (get (F k)))
@@ -1342,15 +1423,15 @@
               (when local?
                 ;; target is a local entry of this code object: go directly
                 ;; to the block for the entry, since registers are in locals
-                (get L-ret) (get L-base) (op #x6B) (i32 new-size) (op #x49)
-                (op #x04) (op #x40) (push! 'if)
-                (get L-ret) (mem #x28 0) (i32 slot-entries) (op #x71) (set L-t0)
-                (get L-t0) (i32 n-local) (op #x49)
-                (op #x04) (op #x40) (push! 'if)
-                (get L-t0) (i32 n-entries) (op #x6A) (set L-pc)
+                (get L-ret) (get L-base) (op i32.sub) (i32 new-size) (op i32.lt_u)
+                (op if) (op void) (push! 'if)
+                (get L-ret) (mem i32.load 0) (i32 slot-entries) (op i32.and) (set L-t0)
+                (get L-t0) (i32 n-local) (op i32.lt_u)
+                (op if) (op void) (push! 'if)
+                (get L-t0) (i32 n-entries) (op i32.add) (set L-pc)
                 (br (cons 'loop root))
-                (pop!) (op #x0B)
-                (pop!) (op #x0B))
+                (pop!) (op end)
+                (pop!) (op end))
               (emit-store-regs (store-set s))
               ;; otherwise, tail call the target's function
               (if lit
@@ -1358,76 +1439,77 @@
                   (emit-indirect-call))))
           (define (emit-direct-call lit)
             (get L-ms) (get L-ret) (for-each (lambda (k) (get (R k))) param-regs)
-            (op #x12) ; return_call
+            (op return_call)
             (when an
               (set! direct-calls (cons (cons* current-piece (port-position o) (new-off lit)) direct-calls)))
             ;; function index, to be patched
             (put-u8 o #x80) (put-u8 o #x80) (put-u8 o #x80) (put-u8 o #x80) (put-u8 o 0))
           (define (emit-indirect-call)
-            (get L-ret) (mem #x28 0) (set L-t0)
+            (get L-ret) (mem i32.load 0) (set L-t0)
             (when threaded?
               ;; if the slot is beyond this thread's table, return to
               ;; `S_pb_interp` via a helper that grows the table; getting
               ;; the table's size takes several loads, so first check
               ;; whether the slot is in the part that is always present
               (get L-t0) (i32 (bitwise-arithmetic-shift-left (constant wasm32-initial-table-size) entry-sub-bits))
-              (op #x4F) (op #x04) (op #x40) (push! 'if) ; i32.ge_u
-              (get L-t0) (i32 entry-sub-bits) (op #x76)
-              (op #xFC) (uleb o 16) (uleb o code-table) ; table.size
-              (op #x49) (op #x45)
-              (op #x04) (op #x40) (push! 'if)
+              (op i32.ge_u)
+              (op if) (op void) (push! 'if)
+              (get L-t0) (i32 entry-sub-bits) (op i32.shr_u)
+              (op table.size) (uleb o code-table)
+              (op i32.lt_u) (op i32.eqz)
+              (op if) (op void) (push! 'if)
               (get L-ms) (get L-ret) (for-each (lambda (k) (get (R k))) param-regs)
-              (op #x23) (uleb o 0) (mem #x28 (fx* helper-resync 4))
-              (op #x13) (uleb o 0) (uleb o 0) ; return_call_indirect via table 0
-              (pop!) (op #x0B)
-              (pop!) (op #x0B))
+              (op global.get) (uleb o 0) (mem i32.load (fx* helper-resync 4))
+              (op return_call_indirect) (uleb o 0) (uleb o 0) ; via table 0
+              (pop!) (op end)
+              (pop!) (op end))
             (get L-ms) (get L-ret) (for-each (lambda (k) (get (R k))) param-regs)
-            (get L-t0) (i32 entry-sub-bits) (op #x76)
-            (op #x13) (uleb o 0) (uleb o code-table)) ; return_call_indirect
+            (get L-t0) (i32 entry-sub-bits) (op i32.shr_u)
+            (op return_call_indirect) (uleb o 0) (uleb o code-table))
           (define (emit-exit-at off)
-            (get L-base) (i32 (new-off off)) (op #x6A)
+            (get L-base) (i32 (new-off off)) (op i32.add)
             (emit-exit))
           (define (emit-c-return)
             (let ([s (next-site!)])
               (ev! (list 'return s (fx> extra 0)))
               (emit-store-regs (store-set s))
               (i32 0)
-              (op #x0F)))
+              (op return)))
           (define (emit-if-then thunk) ; condition on stack
-            (op #x04) (op #x40) (push! 'if)
+            (op if) (op void) (push! 'if)
             (set! extra (fx+ extra 1))
             (thunk)
             (set! extra (fx- extra 1))
-            (pop!) (op #x0B))
+            (pop!) (op end))
           (define (in-set? mask k) (bitwise-bit-set? mask k))
           (define (emit-store-regs mask)
             (do ([k 0 (fx+ k 1)]) ((fx= k n-regs))
               (when (in-set? mask k)
-                (get L-ms) (get (R k)) (mem #x36 (fx+ regs-offset (fx* k 4)))))
+                (get L-ms) (get (R k)) (mem i32.store (fx+ regs-offset (fx* k 4)))))
             (do ([k 0 (fx+ k 1)]) ((fx= k n-fpregs))
               (when (in-set? mask (fx+ n-regs k))
-                (get L-ms) (get (F k)) (mem #x39 (fx+ fpregs-offset (fx* k 8))))))
+                (get L-ms) (get (F k)) (mem f64.store (fx+ fpregs-offset (fx* k 8))))))
           (define (emit-load-regs mask)
             (do ([k 0 (fx+ k 1)]) ((fx= k n-regs))
               (when (in-set? mask k)
-                (get L-ms) (mem #x28 (fx+ regs-offset (fx* k 4))) (set (R k))))
+                (get L-ms) (mem i32.load (fx+ regs-offset (fx* k 4))) (set (R k))))
             (do ([k 0 (fx+ k 1)]) ((fx= k n-fpregs))
               (when (in-set? mask (fx+ n-regs k))
-                (get L-ms) (mem #x2B (fx+ fpregs-offset (fx* k 8))) (set (F k)))))
+                (get L-ms) (mem f64.load (fx+ fpregs-offset (fx* k 8))) (set (F k)))))
           (define (emit-flag-test kind) ; leaves condition on stack
             (case kind
-              [(fals) (get L-flag) (op #x45)]
+              [(fals) (get L-flag) (op i32.eqz)]
               [(true) (get L-flag)]
               [else (sorry! 'wasm32 "bad branch kind")]))
           (define (emit-addr instr kind) ; address for ld/st
             (case kind
-              [(reg) (get-r (drr-reg1 instr)) (get-r (drr-reg2 instr)) (op #x6A) 0]
+              [(reg) (get-r (drr-reg1 instr)) (get-r (drr-reg2 instr)) (op i32.add) 0]
               [else
                (let ([imm (drr-imm instr)])
                  (get-r (drr-reg1 instr))
                  (cond
                    [(fx>= imm 0) imm]
-                   [else (i32 imm) (op #x6A) 0]))]))
+                   [else (i32 imm) (op i32.add) 0]))]))
           ;; calls a C function with registers synced to the machine
           ;; state, since C code can access them
           (define (emit-c-call proto push-args! push-proc!)
@@ -1436,7 +1518,7 @@
               (push-args!)
               (push-proc!)
               (ev! (list 'call s))
-              (op #x11) (uleb o (type-index proto)) (uleb o 0)
+              (op call_indirect) (uleb o (type-index proto)) (uleb o 0)
               ;; stash result, reload registers, then install result
               (case (car proto)
                 [(void) (void)]
@@ -1454,13 +1536,13 @@
           ;; context records
           (define (emit-callables-check)
             (when threaded?
-              (op #x23) (uleb o 0) ; global.get helpers
-              (mem #x28 (fx* helper-callable-version 4))
-              (get L-ms) (mem #x28 seen-offset)
-              (op #x47) ; i32.ne
-              (op #x04) (op #x40) ; if
+              (op global.get) (uleb o 0) ; helpers
+              (mem i32.load (fx* helper-callable-version 4))
+              (get L-ms) (mem i32.load seen-offset)
+              (op i32.ne)
+              (op if) (op void)
               (emit-raw-helper-call '(void) helper-callable-sync)
-              (op #x0B)))
+              (op end)))
           (define (emit-call instr)
             (emit-callables-check)
             (let ([proto (prototype-for (di-imm instr))])
@@ -1472,9 +1554,9 @@
                      (case (car args)
                        [(double) (get-f (fx+ 1 fp)) (loop (cdr args) int (fx+ fp 1))]
                        [(int64)
-                        (get-r (fx+ 9 int)) (op #xAD)
-                        (get-r (fx+ 9 int 1)) (op #xAD) (op #x42) (sleb o 32) (op #x86)
-                        (op #x84)
+                        (get-r (fx+ 9 int)) (op i64.extend_i32_u)
+                        (get-r (fx+ 9 int 1)) (op i64.extend_i32_u) (op i64.const) (sleb o 32) (op i64.shl)
+                        (op i64.or)
                         (loop (cdr args) (fx+ int 2) fp)]
                        [else (get-r (fx+ 9 int)) (loop (cdr args) (fx+ int 1) fp)]))))
                (lambda () (get-r (d-dest instr))))))
@@ -1483,19 +1565,19 @@
              proto
              push-args!
              (lambda ()
-               (op #x23) (uleb o 0) ; global.get helpers
-               (mem #x28 (fx* helper 4)))))
+               (op global.get) (uleb o 0) ; helpers
+               (mem i32.load (fx* helper 4)))))
           ;; calls a helper without syncing registers
           (define (emit-raw-helper-call proto helper)
-            (op #x23) (uleb o 0) ; global.get helpers
-            (mem #x28 (fx* helper 4))
-            (op #x11) (uleb o (type-index proto)) (uleb o 0))
+            (op global.get) (uleb o 0) ; helpers
+            (mem i32.load (fx* helper 4))
+            (op call_indirect) (uleb o (type-index proto)) (uleb o 0))
           ;; a call through table 0 with a function type that is
           ;; added to the module; the type index is written as a
           ;; 5-byte LEB128 to be patched by the kernel
           (define (emit-call-extra-type bytes)
             (let ([i (extra-type-index bytes)])
-              (op #x11)
+              (op call_indirect)
               (when an
                 (set! extra-sites (cons (cons* current-piece (port-position o) i) extra-sites)))
               (do ([j 0 (fx+ j 1)]) ((fx= j 4))
@@ -1504,41 +1586,41 @@
               (uleb o 0)))
           (define (emit-load-scalar t offset) ; address on stack
             (cond
-              [(typerep=? t (constant ffi-typerep-sint8)) (mem #x2C offset)]
-              [(typerep=? t (constant ffi-typerep-uint8)) (mem #x2D offset)]
-              [(typerep=? t (constant ffi-typerep-sint16)) (mem #x2E offset)]
-              [(typerep=? t (constant ffi-typerep-uint16)) (mem #x2F offset)]
-              [(eqv? (wasm-type t) I64) (mem #x29 offset)]
-              [(eqv? (wasm-type t) F32) (mem #x2A offset)]
-              [(eqv? (wasm-type t) F64) (mem #x2B offset)]
-              [else (mem #x28 offset)]))
+              [(typerep=? t (constant ffi-typerep-sint8)) (mem i32.load8_s offset)]
+              [(typerep=? t (constant ffi-typerep-uint8)) (mem i32.load8_u offset)]
+              [(typerep=? t (constant ffi-typerep-sint16)) (mem i32.load16_s offset)]
+              [(typerep=? t (constant ffi-typerep-uint16)) (mem i32.load16_u offset)]
+              [(eqv? (wasm-type t) I64) (mem i64.load offset)]
+              [(eqv? (wasm-type t) F32) (mem f32.load offset)]
+              [(eqv? (wasm-type t) F64) (mem f64.load offset)]
+              [else (mem i32.load offset)]))
           (define (emit-store-scalar t offset) ; address and value on stack
             (case (scalar-layout t)
-              [(1) (mem #x3A offset)]
-              [(2) (mem #x3B offset)]
+              [(1) (mem i32.store8 offset)]
+              [(2) (mem i32.store16 offset)]
               [else
                (cond
-                 [(eqv? (wasm-type t) I64) (mem #x37 offset)]
-                 [(eqv? (wasm-type t) F32) (mem #x38 offset)]
-                 [(eqv? (wasm-type t) F64) (mem #x39 offset)]
-                 [else (mem #x36 offset)])]))
+                 [(eqv? (wasm-type t) I64) (mem i64.store offset)]
+                 [(eqv? (wasm-type t) F32) (mem f32.store offset)]
+                 [(eqv? (wasm-type t) F64) (mem f64.store offset)]
+                 [else (mem i32.store offset)])]))
           ;; an arena value of scalar type `t`, which is a word for a
           ;; small integer and a double for a float
           (define (emit-arena-scalar t offset promote-float?)
             (get L-ms)
             (cond
               [(typerep=? t (constant ffi-typerep-float))
-               (mem #x2B offset)
-               (unless promote-float? (op #xB6))] ; f32.demote_f64
-              [(eqv? (wasm-type t) I64) (mem #x29 offset)]
-              [(typerep=? t (constant ffi-typerep-double)) (mem #x2B offset)]
+               (mem f64.load offset)
+               (unless promote-float? (op f32.demote_f64))]
+              [(eqv? (wasm-type t) I64) (mem i64.load offset)]
+              [(typerep=? t (constant ffi-typerep-double)) (mem f64.load offset)]
               [else
-               (mem #x28 offset)
+               (mem i32.load offset)
                (cond
-                 [(typerep=? t (constant ffi-typerep-sint8)) (op #xC0)]
-                 [(typerep=? t (constant ffi-typerep-uint8)) (i32 #xFF) (op #x71)]
-                 [(typerep=? t (constant ffi-typerep-sint16)) (op #xC1)]
-                 [(typerep=? t (constant ffi-typerep-uint16)) (i32 #xFFFF) (op #x71)])]))
+                 [(typerep=? t (constant ffi-typerep-sint8)) (op i32.extend8_s)]
+                 [(typerep=? t (constant ffi-typerep-uint8)) (i32 #xFF) (op i32.and)]
+                 [(typerep=? t (constant ffi-typerep-sint16)) (op i32.extend16_s)]
+                 [(typerep=? t (constant ffi-typerep-uint16)) (i32 #xFFFF) (op i32.and)])]))
           (define (emit-ffi-call instr types)
             (let*-values ([(n-fixed adjust-active? save-errno? res result-as-arg? args fixed variadic
                                     varargs? sret? res-scalar va-size va-items params results)
@@ -1556,9 +1638,9 @@
               (for-each (lambda (a)
                           (let ([off (cadr a)] [size (cadr (car a))])
                             (i32 size) (emit-raw-helper-call '(uptr uptr) helper-stack-alloc) (set L-t1)
-                            (get L-t1) (get L-ms) (mem #x28 off) (i32 size)
-                            (op #xFC) (uleb o 10) (uleb o 0) (uleb o 0) ; memory.copy
-                            (get L-ms) (get L-t1) (mem #x36 off)))
+                            (get L-t1) (get L-ms) (mem i32.load off) (i32 size)
+                            (op memory.copy) (uleb o 0) (uleb o 0)
+                            (get L-ms) (get L-t1) (mem i32.store off)))
                         copies)
               ;; fill the buffer for variable arguments
               (when varargs?
@@ -1568,42 +1650,42 @@
                               (get L-t2)
                               (case (car c)
                                 [(scalar) (emit-arena-scalar t (cadr a) (cadddr item))]
-                                [(copy) (get L-ms) (mem #x28 (cadr a))]
+                                [(copy) (get L-ms) (mem i32.load (cadr a))]
                                 [else ; ref
-                                 (get L-ms) (mem #x28 (cadr a))
+                                 (get L-ms) (mem i32.load (cadr a))
                                  (emit-load-scalar (cadr c) 0)
                                  (when (and (cadddr item) (typerep=? (cadr c) (constant ffi-typerep-float)))
-                                   (op #xBB))]) ; f64.promote_f32
+                                   (op f64.promote_f32))])
                               (emit-store-scalar (if (fx< (scalar-layout t) 4) (constant ffi-typerep-uint32) t) off)))
                           va-items))
               ;; the result pointer, which is read before the call, since
               ;; a callable can reuse the arena
               (when (eq? (car res) 'ref)
-                (get L-ms) (mem #x28 call-arena-offset) (set L-t1))
+                (get L-ms) (mem i32.load call-arena-offset) (set L-t1))
               (when adjust-active?
                 (emit-raw-helper-call '(void) helper-deactivate))
               ;; arguments
               (when sret?
-                (get L-ms) (mem #x28 call-arena-offset))
+                (get L-ms) (mem i32.load call-arena-offset))
               (for-each (lambda (a)
                           (let ([c (car a)] [off (cadr a)])
                             (case (car c)
                               [(skip) (void)]
                               [(scalar) (emit-arena-scalar (cadr c) off #f)]
-                              [(copy) (get L-ms) (mem #x28 off)]
-                              [else (get L-ms) (mem #x28 off) (emit-load-scalar (cadr c) 0)])))
+                              [(copy) (get L-ms) (mem i32.load off)]
+                              [else (get L-ms) (mem i32.load off) (emit-load-scalar (cadr c) 0)])))
                         fixed)
               (when varargs? (get L-t2))
               (get-r (d-dest instr))
               (ev! (list 'call s))
-              (emit-call-extra-type (append (list #x60 (length params)) params
+              (emit-call-extra-type (append (list FUNC (length params)) params
                                             (list (length results)) results))
               ;; stash the result
               (when res-scalar
                 (let ([w (wasm-type res-scalar)])
                   (cond
                     [(eqv? w I64) (set L-i64)]
-                    [(eqv? w F32) (op #xBB) (set L-ftmp)]
+                    [(eqv? w F32) (op f64.promote_f32) (set L-ftmp)]
                     [(eqv? w F64) (set L-ftmp)]
                     [else (set L-t2)])))
               (when save-errno?
@@ -1618,7 +1700,7 @@
                   (define (get-result)
                     (cond
                       [(eqv? w I64) (get L-i64)]
-                      [(eqv? w F32) (get L-ftmp) (op #xB6)]
+                      [(eqv? w F32) (get L-ftmp) (op f32.demote_f64)]
                       [(eqv? w F64) (get L-ftmp)]
                       [else (get L-t2)]))
                   (cond
@@ -1631,17 +1713,17 @@
                      ;; store in the arena as a word or double
                      (get L-ms)
                      (cond
-                       [(eqv? w F32) (get L-ftmp) (mem #x39 call-arena-offset)]
-                       [(eqv? w I64) (get L-i64) (mem #x37 call-arena-offset)]
-                       [(eqv? w F64) (get L-ftmp) (mem #x39 call-arena-offset)]
+                       [(eqv? w F32) (get L-ftmp) (mem f64.store call-arena-offset)]
+                       [(eqv? w I64) (get L-i64) (mem i64.store call-arena-offset)]
+                       [(eqv? w F64) (get L-ftmp) (mem f64.store call-arena-offset)]
                        [else
                         (get L-t2)
                         (cond
-                          [(typerep=? res-scalar (constant ffi-typerep-sint8)) (op #xC0)]
-                          [(typerep=? res-scalar (constant ffi-typerep-uint8)) (i32 #xFF) (op #x71)]
-                          [(typerep=? res-scalar (constant ffi-typerep-sint16)) (op #xC1)]
-                          [(typerep=? res-scalar (constant ffi-typerep-uint16)) (i32 #xFFFF) (op #x71)])
-                        (mem #x36 call-arena-offset)])])))
+                          [(typerep=? res-scalar (constant ffi-typerep-sint8)) (op i32.extend8_s)]
+                          [(typerep=? res-scalar (constant ffi-typerep-uint8)) (i32 #xFF) (op i32.and)]
+                          [(typerep=? res-scalar (constant ffi-typerep-sint16)) (op i32.extend16_s)]
+                          [(typerep=? res-scalar (constant ffi-typerep-uint16)) (i32 #xFFFF) (op i32.and)])
+                        (mem i32.store call-arena-offset)])])))
               (emit-load-regs (reload-set s))))
           (define (emit-instr k)
             ;; returns #t if control can fall through
@@ -1654,7 +1736,7 @@
                      (set! live-mask payload)))
                  #t]
                 [(literal)
-                 (get L-base) (mem #x28 (new-off (fx+ off instr-bytes))) (set-r (d-dest instr)) #t]
+                 (get L-base) (mem i32.load (new-off (fx+ off instr-bytes))) (set-r (d-dest instr)) #t]
                 [(mov16)
                  (let ([keep? (cadr info)] [shift (caddr info)] [d (d-dest instr)] [imm (di-imm/u instr)])
                    (cond
@@ -1662,7 +1744,7 @@
                      [else
                       (let ([v (bitwise-arithmetic-shift-left imm (fx* 16 shift))])
                         (cond
-                          [keep? (get-r d) (i32 v) (op #x72) (set-r d)]
+                          [keep? (get-r d) (i32 v) (op i32.or) (set-r d)]
                           [else (i32 v) (set-r d)]))]))
                  #t]
                 [(mov)
@@ -1670,25 +1752,29 @@
                    (case (cadr info)
                      [(i->i) (get-r s) (set-r d)]
                      [(d->d) (get-f s) (set-f d)]
-                     [(i->d) (get-r s) (op #xB7) (set-f d)]
-                     [(d->i) (get-f s) (op #xFC) (uleb o 2) (set-r d)]
-                     [(s->d) (get-f s) (op #xBD) (op #xA7) (op #xBE) (op #xBB) (set-f d)]
+                     [(i->d) (get-r s) (op f64.convert_i32_s) (set-f d)]
+                     [(d->i) (get-f s) (op i32.trunc_sat_f64_s) (set-r d)]
+                     [(s->d)
+                      (get-f s) (op i64.reinterpret_f64) (op i32.wrap_i64)
+                      (op f32.reinterpret_i32) (op f64.promote_f32) (set-f d)]
                      [(d->s)
-                      (get-f d) (op #xBD) (op #x42) (sleb o -4294967296) (op #x83)
-                      (get-f s) (op #xB6) (op #xBC) (op #xAD)
-                      (op #x84) (op #xBF) (set-f d)]
-                     [(d->s->d) (get-f s) (op #xB6) (op #xBB) (set-f d)]
+                      (get-f d) (op i64.reinterpret_f64) (op i64.const) (sleb o -4294967296) (op i64.and)
+                      (get-f s) (op f32.demote_f64) (op i32.reinterpret_f32) (op i64.extend_i32_u)
+                      (op i64.or) (op f64.reinterpret_i64) (set-f d)]
+                     [(d->s->d) (get-f s) (op f32.demote_f64) (op f64.promote_f32) (set-f d)]
                      [(i-i-bits->d-bits)
-                      (get-r (drr-reg1 instr)) (op #xAD)
-                      (get-r (drr-reg2 instr)) (op #xAD) (op #x42) (sleb o 32) (op #x86)
-                      (op #x84) (op #xBF) (set-f d)]
-                     [(d-lo-bits->i-bits) (get-f s) (op #xBD) (op #xA7) (set-r d)]
-                     [(d-hi-bits->i-bits) (get-f s) (op #xBD) (op #x42) (sleb o 32) (op #x88) (op #xA7) (set-r d)]))
+                      (get-r (drr-reg1 instr)) (op i64.extend_i32_u)
+                      (get-r (drr-reg2 instr)) (op i64.extend_i32_u) (op i64.const) (sleb o 32) (op i64.shl)
+                      (op i64.or) (op f64.reinterpret_i64) (set-f d)]
+                     [(d-lo-bits->i-bits) (get-f s) (op i64.reinterpret_f64) (op i32.wrap_i64) (set-r d)]
+                     [(d-hi-bits->i-bits)
+                      (get-f s) (op i64.reinterpret_f64)
+                      (op i64.const) (sleb o 32) (op i64.shr_u) (op i32.wrap_i64) (set-r d)]))
                  #t]
                 [(binop)
                  (get-r (drr-reg1 instr))
                  (if (eq? (caddr info) 'reg) (get-r (drr-reg2 instr)) (i32 (drr-imm instr)))
-                 (op (cadr info))
+                 (op-byte (cadr info))
                  (set-r (d-dest instr))
                  #t]
                 [(sigop)
@@ -1697,43 +1783,43 @@
                  (set L-t1)
                  (case (cadr info)
                    [(add)
-                    (get L-t0) (get L-t1) (op #x6A) (set L-t2)
-                    (get L-t2) (get L-t0) (op #x73) (get L-t2) (get L-t1) (op #x73) (op #x71)
-                    (i32 31) (op #x76) (set L-flag)]
+                    (get L-t0) (get L-t1) (op i32.add) (set L-t2)
+                    (get L-t2) (get L-t0) (op i32.xor) (get L-t2) (get L-t1) (op i32.xor) (op i32.and)
+                    (i32 31) (op i32.shr_u) (set L-flag)]
                    [(sub)
-                    (get L-t0) (get L-t1) (op #x6B) (set L-t2)
-                    (get L-t0) (get L-t1) (op #x73) (get L-t0) (get L-t2) (op #x73) (op #x71)
-                    (i32 31) (op #x76) (set L-flag)]
+                    (get L-t0) (get L-t1) (op i32.sub) (set L-t2)
+                    (get L-t0) (get L-t1) (op i32.xor) (get L-t0) (get L-t2) (op i32.xor) (op i32.and)
+                    (i32 31) (op i32.shr_u) (set L-flag)]
                    [(mul)
-                    (get L-t0) (op #xAC) (get L-t1) (op #xAC) (op #x7E) (set L-i64)
-                    (get L-i64) (op #xA7) (set L-t2)
-                    (get L-i64) (get L-t2) (op #xAC) (op #x52) (set L-flag)]
+                    (get L-t0) (op i64.extend_i32_s) (get L-t1) (op i64.extend_i32_s) (op i64.mul) (set L-i64)
+                    (get L-i64) (op i32.wrap_i64) (set L-t2)
+                    (get L-i64) (get L-t2) (op i64.extend_i32_s) (op i64.ne) (set L-flag)]
                    [(subz)
-                    (get L-t0) (get L-t1) (op #x6B) (set L-t2)
-                    (get L-t2) (op #x45) (set L-flag)]
+                    (get L-t0) (get L-t1) (op i32.sub) (set L-t2)
+                    (get L-t2) (op i32.eqz) (set L-flag)]
                    [(subp)
-                    (get L-t0) (get L-t1) (op #x6B) (set L-t2)
-                    (get L-t2) (i32 0) (op #x4A) (set L-flag)])
+                    (get L-t0) (get L-t1) (op i32.sub) (set L-t2)
+                    (get L-t2) (i32 0) (op i32.gt_s) (set L-flag)])
                  (get L-t2) (set-r (d-dest instr))
                  #t]
                 [(cmp)
                  (get-r (d-dest instr))
                  (if (eq? (caddr info) 'reg) (get-r (dr-reg instr)) (i32 (di-imm instr)))
                  (case (cadr info)
-                   [(cs) (op #x71) (i32 0) (op #x47)]
-                   [(cc) (op #x71) (op #x45)]
-                   [else (op (cadr info))])
+                   [(cs) (op i32.and) (i32 0) (op i32.ne)]
+                   [(cc) (op i32.and) (op i32.eqz)]
+                   [else (op-byte (cadr info))])
                  (set L-flag)
                  #t]
                 [(fpbinop)
-                 (get-f (drr-reg1 instr)) (get-f (drr-reg2 instr)) (op (cadr info)) (set-f (d-dest instr)) #t]
+                 (get-f (drr-reg1 instr)) (get-f (drr-reg2 instr)) (op-byte (cadr info)) (set-f (d-dest instr)) #t]
                 [(fpsqrt)
-                 (get-f (dr-reg instr)) (op #x9F) (set-f (d-dest instr)) #t]
+                 (get-f (dr-reg instr)) (op f64.sqrt) (set-f (d-dest instr)) #t]
                 [(fpcmp)
-                 (get-f (d-dest instr)) (get-f (dr-reg instr)) (op (cadr info)) (set L-flag) #t]
+                 (get-f (d-dest instr)) (get-f (dr-reg instr)) (op-byte (cadr info)) (set L-flag) #t]
                 [(not)
                  (if (eq? (cadr info) 'reg)
-                     (begin (get-r (dr-reg instr)) (i32 -1) (op #x73))
+                     (begin (get-r (dr-reg instr)) (i32 -1) (op i32.xor))
                      (i32 (bitwise-not (di-imm instr))))
                  (set-r (d-dest instr))
                  #t]
@@ -1741,35 +1827,35 @@
                  (get-r (dr-reg instr)) (set L-t0)
                  (case (cadr info)
                    [(int16)
-                    (get L-t0) (i32 24) (op #x74) (i32 16) (op #x75)
-                    (get L-t0) (i32 #xFF00) (op #x71) (i32 8) (op #x76)
-                    (op #x72)]
+                    (get L-t0) (i32 24) (op i32.shl) (i32 16) (op i32.shr_s)
+                    (get L-t0) (i32 #xFF00) (op i32.and) (i32 8) (op i32.shr_u)
+                    (op i32.or)]
                    [(uint16)
-                    (get L-t0) (i32 #xFF) (op #x71) (i32 8) (op #x74)
-                    (get L-t0) (i32 #xFF00) (op #x71) (i32 8) (op #x76)
-                    (op #x72)]
+                    (get L-t0) (i32 #xFF) (op i32.and) (i32 8) (op i32.shl)
+                    (get L-t0) (i32 #xFF00) (op i32.and) (i32 8) (op i32.shr_u)
+                    (op i32.or)]
                    [else
-                    (get L-t0) (i32 24) (op #x74)
-                    (get L-t0) (i32 24) (op #x76) (op #x72)
-                    (get L-t0) (i32 #xFF0000) (op #x71) (i32 8) (op #x76) (op #x72)
-                    (get L-t0) (i32 #xFF00) (op #x71) (i32 8) (op #x74) (op #x72)])
+                    (get L-t0) (i32 24) (op i32.shl)
+                    (get L-t0) (i32 24) (op i32.shr_u) (op i32.or)
+                    (get L-t0) (i32 #xFF0000) (op i32.and) (i32 8) (op i32.shr_u) (op i32.or)
+                    (get L-t0) (i32 #xFF00) (op i32.and) (i32 8) (op i32.shl) (op i32.or)])
                  (set-r (d-dest instr))
                  #t]
                 [(ld)
                  (let ([offset (emit-addr instr (cadddr info))])
-                   (mem/a (cadr info) offset)
+                   (mem-op (cadr info) offset)
                    (case (caddr info)
                      [(i) (set-r (d-dest instr))]
                      [(d) (set-f (d-dest instr))]
-                     [(s) (op #xBB) (set-f (d-dest instr))]))
+                     [(s) (op f64.promote_f32) (set-f (d-dest instr))]))
                  #t]
                 [(st)
                  (let ([offset (emit-addr instr (cadddr info))])
                    (case (caddr info)
                      [(i) (get-r (d-dest instr))]
                      [(d) (get-f (d-dest instr))]
-                     [(s) (get-f (d-dest instr)) (op #xB6)])
-                   (mem/a (cadr info) offset))
+                     [(s) (get-f (d-dest instr)) (op f32.demote_f64)])
+                   (mem-op (cadr info) offset))
                  #t]
                 [(b-reg)
                  (set! nonlocal-exit? (eq? (known-jump-target k) 'other))
@@ -1783,15 +1869,15 @@
                 [(b*)
                  (get-r (d-dest instr))
                  (if (eq? (cadr info) 'reg)
-                     (begin (get-r (dr-reg instr)) (op #x6A) (mem #x28 0))
+                     (begin (get-r (dr-reg instr)) (op i32.add) (mem i32.load 0))
                      (let ([imm (di-imm instr)])
                        (if (fx>= imm 0)
-                           (mem #x28 imm)
-                           (begin (i32 imm) (op #x6A) (mem #x28 0)))))
+                           (mem i32.load imm)
+                           (begin (i32 imm) (op i32.add) (mem i32.load 0)))))
                  (emit-exit)
                  #f]
                 [(adr)
-                 (get L-base) (i32 (new-off (fx+ off instr-bytes (fx* instr-bytes (adr-imm instr))))) (op #x6A)
+                 (get L-base) (i32 (new-off (fx+ off instr-bytes (fx* instr-bytes (adr-imm instr))))) (op i32.add)
                  (set-r (d-dest instr))
                  #t]
                 [(call)
@@ -1811,7 +1897,7 @@
                        (emit-helper-call '(void uptr uptr uptr) helper-ffi-call
                                          (lambda ()
                                            (get-r (dr-reg instr)) (get-r (d-dest instr))
-                                           (get L-ms) (i32 call-arena-offset) (op #x6A)))))
+                                           (get L-ms) (i32 call-arena-offset) (op i32.add)))))
                  #t]
                 [(inc)
                  (cond
@@ -1819,57 +1905,57 @@
                     (get-r (d-dest instr)) (set L-t0)
                     (if (eq? (cadr info) 'reg) (get-r (dr-reg instr)) (i32 (di-imm instr)))
                     (set L-t1)
-                    (get L-t0) (get L-t1) (atomic #x1E) ; i32.atomic.rmw.add, produces old value
-                    (get L-t1) (op #x6A) (op #x45) (set L-flag)]
+                    (get L-t0) (get L-t1) (atomic i32.atomic.rmw.add) ; produces old value
+                    (get L-t1) (op i32.add) (op i32.eqz) (set L-flag)]
                    [else
                     (get-r (d-dest instr)) (set L-t0)
                     (get L-t0)
-                    (get L-t0) (mem #x28 0)
+                    (get L-t0) (mem i32.load 0)
                     (if (eq? (cadr info) 'reg) (get-r (dr-reg instr)) (i32 (di-imm instr)))
-                    (op #x6A) (set L-t1)
-                    (get L-t1) (mem #x36 0)
-                    (get L-t1) (op #x45) (set L-flag)])
+                    (op i32.add) (set L-t1)
+                    (get L-t1) (mem i32.store 0)
+                    (get L-t1) (op i32.eqz) (set L-flag)])
                  #t]
                 [(lock)
                  (cond
                    [threaded?
                     (get-r (d-dest instr))
-                    (i32 0) (i32 1) (atomic #x48) ; i32.atomic.rmw.cmpxchg, produces old value
-                    (op #x45) (set L-flag)]
+                    (i32 0) (i32 1) (atomic i32.atomic.rmw.cmpxchg) ; produces old value
+                    (op i32.eqz) (set L-flag)]
                    [else
                     (get-r (d-dest instr)) (set L-t0)
-                    (get L-t0) (mem #x28 0) (op #x45) (set L-flag)
+                    (get L-t0) (mem i32.load 0) (op i32.eqz) (set L-flag)
                     (get L-flag)
-                    (op #x04) (op #x40)
-                    (get L-t0) (i32 1) (mem #x36 0)
-                    (op #x0B)])
+                    (op if) (op void)
+                    (get L-t0) (i32 1) (mem i32.store 0)
+                    (op end)])
                  #t]
                 [(cas)
                  (cond
                    [threaded?
                     (get-r (d-dest instr))
-                    (get-r (drr-reg1 instr)) (get-r (drr-reg2 instr)) (atomic #x48)
-                    (get-r (drr-reg1 instr)) (op #x46) (set L-flag)]
+                    (get-r (drr-reg1 instr)) (get-r (drr-reg2 instr)) (atomic i32.atomic.rmw.cmpxchg)
+                    (get-r (drr-reg1 instr)) (op i32.eq) (set L-flag)]
                    [else
                     (get-r (d-dest instr)) (set L-t0)
-                    (get L-t0) (mem #x28 0) (get-r (drr-reg1 instr)) (op #x46) (set L-flag)
+                    (get L-t0) (mem i32.load 0) (get-r (drr-reg1 instr)) (op i32.eq) (set L-flag)
                     (get L-flag)
-                    (op #x04) (op #x40)
-                    (get L-t0) (get-r (drr-reg2 instr)) (mem #x36 0)
-                    (op #x0B)])
+                    (op if) (op void)
+                    (get L-t0) (get-r (drr-reg2 instr)) (mem i32.store 0)
+                    (op end)])
                  #t]
                 [(fence)
-                 (when threaded? (op #xFE) (uleb o 3) (op 0)) ; atomic.fence
+                 (when threaded? (op atomic.fence) (uleb o 0))
                  #t]
                 [(arena)
                  (let ([imm (fx+ call-arena-offset (di-imm instr))] [d (d-dest instr)])
                    (case (cadr info)
                      [(in)
                       (get L-ms)
-                      (if (eq? (caddr info) 'i) (begin (get-r d) (mem #x36 imm)) (begin (get-f d) (mem/a #x39 imm)))]
+                      (if (eq? (caddr info) 'i) (begin (get-r d) (mem i32.store imm)) (begin (get-f d) (mem f64.store imm)))]
                      [(out)
                       (get L-ms)
-                      (if (eq? (caddr info) 'i) (begin (mem #x28 imm) (set-r d)) (begin (mem/a #x2B imm) (set-f d)))]))
+                      (if (eq? (caddr info) 'i) (begin (mem i32.load imm) (set-r d)) (begin (mem f64.load imm) (set-f d)))]))
                  #t]
                 [else (sorry! 'wasm32 "unhandled kind ~s" (car info))])))
           ;; ---- structured control flow ----
@@ -1895,7 +1981,7 @@
                ;; in another piece
                (set! live-mask -1)
                (emit-exit-at (cadr a))]
-              [else (op #x00)]))
+              [else (op unreachable)]))
           (define (emit-node x)
             (set! cur x)
             (set! extra 0)
@@ -1906,7 +1992,7 @@
                  [root-dispatches?
                   (get (if (vector-ref loop-header root) L-pc L-sub))
                   (let ([targets (append (iota n-entries) dispatch)])
-                    (op #x0E) (uleb o (length targets))
+                    (op br_table) (uleb o (length targets))
                     (for-each (lambda (t) (uleb o (depth-of (cons 'block t)))) targets)
                     (uleb o (depth-of (cons 'block 0))))]
                  [else (emit-branch 0 #f)])]
@@ -1915,7 +2001,7 @@
                ;; are stale, as if they were modified here
                (ev! (cons 'def param-mask))
                (emit-load-regs (load-set x))
-               (get L-ip) (i32 (new-off (list-ref entries x))) (op #x6B) (set L-base)
+               (get L-ip) (i32 (new-off (list-ref entries x))) (op i32.sub) (set L-base)
                (emit-branch (car (vector-ref node-arms x)) #f)]
               [else
                (let* ([j (vector-ref node-block x)] [term (vector-ref block-term j)] [arms (vector-ref node-arms x)])
@@ -1925,36 +2011,36 @@
                    [(goto) (emit-arm (car arms) #f)]
                    [(cond)
                     (emit-flag-test (cadr term))
-                    (op #x04) (op #x40) (push! 'if)
+                    (op if) (op void) (push! 'if)
                     (set! extra (fx+ extra 1))
                     (emit-arm (car arms) #t)
                     (set! extra (fx- extra 1))
-                    (op #x05)
+                    (op else)
                     (emit-arm (cadr arms) #f)
-                    (pop!) (op #x0B)]
-                   [else (when (cadr term) (op #x00))]))]))
+                    (pop!) (op end)]
+                   [else (when (cadr term) (op unreachable))]))]))
           (define (do-tree x)
             (cond
               [(vector-ref loop-header x)
-               (op #x03) (op #x40) (push! (cons 'loop x))
+               (op loop) (op void) (push! (cons 'loop x))
                (node-within x (vector-ref block-children x))
-               (pop!) (op #x0B)]
+               (pop!) (op end)]
               [else (node-within x (vector-ref block-children x))]))
           (define (node-within x ys)
             (cond
               [(null? ys) (emit-node x)]
               [else
-               (op #x02) (op #x40) (push! (cons 'block (car ys)))
+               (op block) (op void) (push! (cons 'block (car ys)))
                (node-within x (cdr ys))
-               (pop!) (op #x0B)
+               (pop!) (op end)
                (do-tree (car ys))]))
           ;; ---- function body ----
           (when root-dispatches?
-            (get L-ip) (mem #x28 0) (i32 slot-entries) (op #x71) (set L-sub))
+            (get L-ip) (mem i32.load 0) (i32 slot-entries) (op i32.and) (set L-sub))
           (when (vector-ref loop-header root) (get L-sub) (set L-pc))
           (do-tree root)
-          (op #x00) ; unreachable
-          (op #x0B)
+          (op unreachable)
+          (op end)
           (and (not an) (cons events site)))
 
         (define (analyze events n-sites)

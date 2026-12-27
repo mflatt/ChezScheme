@@ -1677,7 +1677,7 @@
    [uptr pb-regs (constant pb-reg-count)] ; "pb.c" assumes that `pb-regs` through `pb-call-arena` are together
    [double pb-fpregs (constant pb-fpreg-count)]
    [uptr pb-call-arena (constant pb-call-arena-size)]
-   [uptr wasm32-seen (constant wasm32-seen-count)] ; for foreign callables with threads; see "pb.c"
+   [uptr wasm32-seen (constant wasm32-seen-count)] ; for foreign callables with threads; see "wasm.c"
    [xptr gc-data]))
 
 (define tc-field-list

@@ -1226,7 +1226,7 @@ case "${flagsmuni}" in
         case "$m" in
             t*)
                 # Reserve function-table slots for callables, so that they do not
-                # interfere with dynamic linking (see "c/pb.c") and so that a
+                # interfere with dynamic linking (see "c/wasm.c") and so that a
                 # libffi closure's slot is unique across threads (see "c/em-table.js")
                 if [ "$libffi" = yes -o "$emdlopen" = yes ]; then
                     mdlinkflags="${mdlinkflags} -s TABLE_BASE=16384"

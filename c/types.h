@@ -389,7 +389,7 @@ typedef struct {
 }
 #define deactivate_thread(tc) deactivate_thread_signal_collect(tc, 1) 
 #ifdef WASM32
-/* catch up with WebAssembly functions released by a collection: see "pb.c" */
+/* catch up with WebAssembly functions released by a collection: see "wasm.c" */
 # define WASM32_REACTIVATED() S_wasm32_reactivated()
 #else
 # define WASM32_REACTIVATED() do {} while (0)

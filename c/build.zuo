@@ -69,10 +69,11 @@
              "pb.c")]
       [(string=? arch "wasm32")
        (cons "WASM32"
-             "pb.c")]
+             '("pb.c" "wasm.c"))]
       [else (error "unrecognized arch")]))
   (define cpu (car cpu+arch.c))
-  (define arch.c (cdr cpu+arch.c))
+  (define arch.cs (let ([arch.c (cdr cpu+arch.c)])
+                    (if (list? arch.c) arch.c (list arch.c))))
 
   (define c-config-file
     (at-dir "config.h"))
@@ -83,13 +84,14 @@
   ;; sources for "kernel.o":
   (define kernel-src-files
     (add-windows
-     (list "statics.c" "segment.c" "alloc.c" "symbol.c" "intern.c" "expeditor.c"
-           "gcwrapper.c" "gc-011.c" "gc-par.c" "gc-ocd.c" "gc-oce.c"
-           "number.c" "schsig.c" "io.c" "new-io.c" "print.c" "fasl.c" "vfasl.c"
-           "stats.c" "foreign.c" "prim.c" "prim5.c" "flushcache.c"
-           "schlib.c" "thread.c" "scheme.c" "compress-io.c"
-           "random.c" "ffi.c" "self-exe.c"
-           arch.c)))
+     (append
+      (list "statics.c" "segment.c" "alloc.c" "symbol.c" "intern.c" "expeditor.c"
+            "gcwrapper.c" "gc-011.c" "gc-par.c" "gc-ocd.c" "gc-oce.c"
+            "number.c" "schsig.c" "io.c" "new-io.c" "print.c" "fasl.c" "vfasl.c"
+            "stats.c" "foreign.c" "prim.c" "prim5.c" "flushcache.c"
+            "schlib.c" "thread.c" "scheme.c" "compress-io.c"
+            "random.c" "ffi.c" "self-exe.c")
+      arch.cs)))
   (define kernel-srcs
     ((add-extra-c-sources at-dir mboot)
      (map at-source kernel-src-files)))
@@ -473,6 +475,7 @@
      [:depend ,(at-dir (.c->.o "gcwrapper.c")) (,(at-mach "heapcheck.inc"))]
 
      [:depend ,(at-dir (.c->.o "pb.c")) (,(at-source "pb.h"))]
+     [:depend ,(at-dir (.c->.o "wasm.c")) (,(at-source "pb.h"))]
 
      [:target ,res-file (,(at-source "scheme.rc"))
               ,(lambda (path token)

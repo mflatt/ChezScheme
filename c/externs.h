@@ -457,6 +457,7 @@ extern int S_em_alloc_table_slot(int limit);
 extern void S_em_free_table_slot(int slot);
 # endif
 # ifdef WASM32
+/* wasm.c */
 extern void S_wasm32_note_code(ptr co);
 extern void S_wasm32_drop_pending(ptr tc);
 extern void S_wasm32_install_pending(ptr tc);

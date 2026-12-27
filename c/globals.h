@@ -188,7 +188,7 @@ EXTERN struct S_G_struct {
   ptr foreign_callables;
   iptr foreign_callables_fuel;
 # ifdef WASM32
-  /* pb.c */
+  /* wasm.c */
   ptr wasm32_pending;
 # endif
 #endif

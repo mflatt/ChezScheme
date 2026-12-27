@@ -651,7 +651,7 @@ EMSCRIPTEN_KEEPALIVE void S_em_free_table_slot(int slot) {
 }
 #endif
 
-/* for wasm32, callables are implemented in "pb.c" */
+/* for wasm32, callables are implemented in "wasm.c" */
 ptr S_ffi_closure(ptr types, ptr proc) {
   ffi_cif *cif = make_cif(types);
   ffi_closure *closure;
