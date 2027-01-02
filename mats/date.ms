@@ -626,8 +626,9 @@
   (let ([t (current-time 'time-utc)])
     (sleep (make-time 'time-duration 0 1))
     (time<? t (date->time-utc (current-date))))
-  ;; With TZ=America/New_York, 02:30 falls in a local daylight-saving
-  ;; gap, but remains a valid time at a fixed offset of -05:00.
+  ;; In US Eastern time, 02:30 falls in a local daylight-saving gap, but
+  ;; remains a valid time at a fixed offset of -05:00. See also
+  ;; `local-time-zone`, which makes sure that the local zone is relevant.
   (let ([t (make-time 'time-utc 123456789 1710055800)]
         [d (make-date 123456789 0 30 2 10 3 2024 -18000)])
     (and (= (date-hour d) 2)
@@ -639,6 +640,80 @@
      (time=? (date->time-utc (time-utc->date t -86400)) t)
      (time=? (date->time-utc (time-utc->date t 0)) t)
      (time=? (date->time-utc (time-utc->date t 86400)) t)))
+)
+
+;; conversion with an explicit offset does not depend on the local time zone
+(mat fixed-offset-dates
+  (begin
+    (define (fixed-offset->seconds sec min hour day mon year tz)
+      (time-second (date->time-utc (make-date 0 sec min hour day mon year tz))))
+    #t)
+  ;; near the epoch, including the time -1
+  (eqv? (fixed-offset->seconds 0 0 0 1 1 1970 0) 0)
+  (eqv? (fixed-offset->seconds 0 0 19 31 12 1969 -18000) 0)
+  (eqv? (fixed-offset->seconds 59 59 23 31 12 1969 0) -1)
+  (eqv? (fixed-offset->seconds 59 59 18 31 12 1969 -18000) -1)
+  (eqv? (fixed-offset->seconds 0 0 1 1 1 1970 3600) 0)
+  (eqv? (fixed-offset->seconds 0 0 0 29 2 2000 0) 951782400)
+  ;; leap seconds are normalized
+  (let ([d (make-date 0 60 59 11 30 6 2015 0)])
+    (equal? (list (date-hour d) (date-minute d) (date-second d)) '(12 0 0)))
+  ;; consecutive days, with a span that includes 2000 as a leap year
+  (let loop ([year 1970] [mon 1] [day 1] [yday 0] [n 0])
+    (or (= year 2038)
+        (let* ([leap? (and (zero? (modulo year 4))
+                           (or (not (zero? (modulo year 100)))
+                               (zero? (modulo year 400))))]
+               [mdays (case mon [(2) (if leap? 29 28)] [(4 6 9 11) 30] [else 31])]
+               [d (make-date 0 0 0 0 day mon year 0)])
+          (and (eqv? (time-second (date->time-utc d)) (* n 86400))
+               (eqv? (date-year-day d) yday)
+               (eqv? (date-week-day d) (modulo (+ n 4) 7))
+               (cond
+                 [(< day mdays) (loop year mon (+ day 1) (+ yday 1) (+ n 1))]
+                 [(< mon 12) (loop year (+ mon 1) 1 (+ yday 1) (+ n 1))]
+                 [else (loop (+ year 1) 1 1 0 (+ n 1))])))))
+)
+
+;; Use a subprocess to control the local time zone. The `TZ` variable
+;; does not affect all of the relevant functions on Windows.
+(unless (or (windows?) (embedded?))
+  (mat local-time-zone
+    (begin
+      (with-output-to-file "testfile-tz.ss"
+        (lambda ()
+          (for-each
+            (lambda (e) (pretty-print e))
+            '((define (check n ok?) (unless ok? (exit n)))
+              (define (utc s) (make-time 'time-utc 0 s))
+              (define (local-ok? s hour offset dst? name)
+                (let ([d (time-utc->date (utc s))])
+                  (and (eqv? (date-hour d) hour)
+                       (eqv? (date-minute d) 30)
+                       (eqv? (date-zone-offset d) offset)
+                       (eq? (date-dst? d) dst?)
+                       (equal? (date-zone-name d) name)
+                       (time=? (date->time-utc d) (utc s)))))
+              ;; fixed offset in the local gap
+              (let ([d (make-date 0 0 30 2 10 3 2024 -18000)])
+                (check 11 (eqv? (date-hour d) 2))
+                (check 12 (time=? (date->time-utc d) (utc 1710055800))))
+              (check 13 (time=? (date->time-utc (time-utc->date (utc 1710055800) -18000))
+                                (utc 1710055800)))
+              ;; on each side of the gap
+              (check 14 (local-ok? 1710052200 1 -18000 #f "EST"))
+              (check 15 (local-ok? 1710055800 3 -14400 #t "EDT"))
+              ;; 01:30 happens twice when clocks are set back
+              (check 16 (local-ok? 1730611800 1 -14400 #t "EDT"))
+              (check 17 (local-ok? 1730615400 1 -18000 #f "EST"))
+              (exit 0))))
+        'replace)
+      #t)
+    ;; a POSIX rule avoids a dependency on an installed time-zone database
+    (eqv? (system (format "TZ='EST5EDT,M3.2.0,M11.1.0' ~a -q --script testfile-tz.ss"
+                          (patch-exec-path *scheme*)))
+          0)
+  )
 )
 
 (mat time&date-printing

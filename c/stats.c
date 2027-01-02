@@ -27,6 +27,8 @@
 
 #include "system.h"
 
+#include <limits.h>
+
 #ifdef WIN32
 #include <sys/types.h>
 #include <sys/timeb.h>
@@ -38,7 +40,7 @@
 
 static struct timespec starting_mono_tp;
 
-static long adjust_time_zone(ptr dtvec, struct tm *tmxp, ptr given_tzoff);
+static void adjust_time_zone(ptr dtvec, struct tm *tmxp);
 
 /********  unique-id  ********/
 
@@ -398,10 +400,13 @@ ptr S_gmtime(ptr tzoff, ptr tspair) {
   }
 
   if (tzoff == Sfalse) {
+#ifndef WIN32
+    tzset(); /* localtime_r is not required to do this */
+#endif
+    /* Keep the DST status reported by localtime_r, since it cannot be
+       recovered from the wall time when clocks are set back. */
     if (localtime_r(&tx, &tmx) == NULL) return Sfalse;
-    tmx.tm_isdst = -1; /* have mktime determine the DST status */
-    mktime(&tmx);
-    (void) adjust_time_zone(dtvec, &tmx, Sfalse);
+    adjust_time_zone(dtvec, &tmx);
   } else {
     tx += Sinteger_value(tzoff);
     if (gmtime_r(&tx, &tmx) == NULL) return Sfalse;
@@ -450,51 +455,90 @@ ptr S_asctime(ptr dtvec) {
   return S_string(buf, 24) /* all but trailing newline */;
 }
 
+/* days from 1970-01-01 to January 1 of `year` in the (proleptic)
+   Gregorian calendar */
+static I64 days_to_year(I64 year) {
+  I64 y = year - 1, cycles = y / 400;
+  /* make `y` non-negative; a 400-year cycle has 146097 days */
+  y %= 400;
+  if (y < 0) { y += 400; cycles--; }
+  return cycles * 146097 + y * 365 + y / 4 - y / 100 - 719162;
+}
+
+/* Like `timegm`, but portable, and without ambiguity between an error
+   and the time -1. Fields must be in the ranges that are enforced by
+   `make-date`, so normalization is needed only for leap seconds and for
+   a day past the end of the month. The result is 0 on failure. */
+static int utc_mktime(struct tm *tmxp, I64 *tp) {
+  static const int month_days[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+  I64 year = (I64)tmxp->tm_year + 1900, days;
+  int leap, mdays, i;
+
+  if (tmxp->tm_mon < 0 || tmxp->tm_mon > 11) return 0;
+
+  if (tmxp->tm_sec > 59) { tmxp->tm_sec -= 60; tmxp->tm_min++; }
+  if (tmxp->tm_min > 59) { tmxp->tm_min -= 60; tmxp->tm_hour++; }
+  if (tmxp->tm_hour > 23) { tmxp->tm_hour -= 24; tmxp->tm_mday++; }
+
+  leap = (year % 4 == 0) && (year % 100 != 0 || year % 400 == 0);
+  mdays = month_days[tmxp->tm_mon] + ((leap && tmxp->tm_mon == 1) ? 1 : 0);
+  if (tmxp->tm_mday > mdays) {
+    tmxp->tm_mday -= mdays;
+    if (++tmxp->tm_mon > 11) {
+      if (tmxp->tm_year == INT_MAX) return 0;
+      tmxp->tm_mon = 0;
+      tmxp->tm_year++;
+      year++;
+      /* `leap` is not needed for January */
+    }
+  }
+
+  tmxp->tm_yday = tmxp->tm_mday - 1;
+  for (i = 0; i < tmxp->tm_mon; i++)
+    tmxp->tm_yday += month_days[i] + ((leap && i == 1) ? 1 : 0);
+
+  days = days_to_year(year) + tmxp->tm_yday;
+  tmxp->tm_wday = (int)(((days + 4) % 7 + 7) % 7); /* 1970-01-01 was a Thursday */
+  tmxp->tm_isdst = 0;
+
+  *tp = ((days * 24 + tmxp->tm_hour) * 60 + tmxp->tm_min) * 60 + tmxp->tm_sec;
+  return 1;
+}
+
 ptr S_mktime(ptr dtvec) {
   time_t tx;
   struct tm tmx;
-  long orig_tzoff, tzoff;
+  iptr year;
   ptr given_tzoff;
+
+  year = Sinteger_value(Svector_ref(dtvec, dtvec_year));
+  if ((iptr)(int)year != year) return Sfalse;
 
   tmx.tm_sec = (int)Sinteger_value(Svector_ref(dtvec, dtvec_sec));
   tmx.tm_min = (int)Sinteger_value(Svector_ref(dtvec, dtvec_min));
   tmx.tm_hour = (int)Sinteger_value(Svector_ref(dtvec, dtvec_hour));
   tmx.tm_mday = (int)Sinteger_value(Svector_ref(dtvec, dtvec_mday));
   tmx.tm_mon = (int)Sinteger_value(Svector_ref(dtvec, dtvec_mon)) - 1;
-  tmx.tm_year = (int)Sinteger_value(Svector_ref(dtvec, dtvec_year));
+  tmx.tm_year = (int)year;
 
-  given_tzoff = INITVECTIT(dtvec, dtvec_tzoff);
-  if (given_tzoff == Sfalse)
-    orig_tzoff = 0;
-  else
-    orig_tzoff = (long)UNFIX(given_tzoff);
-  
-  /* A fixed offset can represent a wall time in a local DST gap.
-     Passing it through mktime would silently move it by an hour. */
-#if defined(WIN32) || defined(__APPLE__) || defined(__linux__) || defined(__GNU__) || \
-    defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)
+  given_tzoff = Svector_ref(dtvec, dtvec_tzoff);
   if (given_tzoff != Sfalse) {
-    tmx.tm_isdst = 0;
-#ifdef WIN32
-    if ((tx = _mkgmtime(&tmx)) == (time_t)-1) return Sfalse;
-#else
-    /* A successful timegm can also return -1, but sets the weekday. */
-    tmx.tm_wday = -1;
-    tx = timegm(&tmx);
-    if (tx == (time_t)-1 && tmx.tm_wday == -1) return Sfalse;
-#endif
+    /* Avoid mktime, because the wall time at a fixed offset can be in a
+       local DST gap, and mktime would silently move it by an hour. */
+    I64 t;
+    if (!utc_mktime(&tmx, &t)) return Sfalse;
+    t -= UNFIX(given_tzoff);
+    tx = (time_t)t;
+    if ((I64)tx != t) return Sfalse;
     INITVECTIT(dtvec, dtvec_isdst) = Sfalse;
     INITVECTIT(dtvec, dtvec_tzname) = Sfalse;
-    tzoff = 0;
-  } else
-#endif
-  {
+  } else {
     tmx.tm_isdst = -1; /* have mktime determine the DST status */
     if ((tx = mktime(&tmx)) == (time_t)-1) return Sfalse;
-    tzoff = adjust_time_zone(dtvec, &tmx, given_tzoff);
+    adjust_time_zone(dtvec, &tmx);
   }
 
- /* mktime may have normalized some values, set wday and yday */
+ /* some values may have been normalized, and wday and yday are now set */
   INITVECTIT(dtvec, dtvec_sec) = Sinteger(tmx.tm_sec);
   INITVECTIT(dtvec, dtvec_min) = Sinteger(tmx.tm_min);
   INITVECTIT(dtvec, dtvec_hour) = Sinteger(tmx.tm_hour);
@@ -504,14 +548,14 @@ ptr S_mktime(ptr dtvec) {
   INITVECTIT(dtvec, dtvec_wday) = Sinteger(tmx.tm_wday);
   INITVECTIT(dtvec, dtvec_yday) = Sinteger(tmx.tm_yday);
 
-  if (tzoff != orig_tzoff) tx = tx - orig_tzoff + tzoff;
-
   return Scons(S_integer_time_t(tx), Svector_ref(dtvec, dtvec_nsec));
 }
 
-static long adjust_time_zone(ptr dtvec, struct tm *tmxp, ptr given_tzoff) {
-  ptr tz_name = Sfalse;
-  long use_tzoff, tzoff;
+/* Sets the DST, offset, and name fields for a local time. The offset must
+   be accurate, because `date->time-utc` relies on it. */
+static void adjust_time_zone(ptr dtvec, struct tm *tmxp) {
+  ptr tz_name;
+  long tzoff;
 
 #ifdef WIN32
   {
@@ -519,7 +563,7 @@ static long adjust_time_zone(ptr dtvec, struct tm *tmxp, ptr given_tzoff) {
     wchar_t *w_tzname;
 
     /* The ...ForYear() function is available on Windows Vista and later: */
-    GetTimeZoneInformationForYear(tmxp->tm_year, NULL, &tz);
+    GetTimeZoneInformationForYear((USHORT)(tmxp->tm_year + 1900), NULL, &tz);
     
     if (tmxp->tm_isdst) {
       tzoff = (tz.Bias + tz.DaylightBias) * -60;
@@ -529,7 +573,7 @@ static long adjust_time_zone(ptr dtvec, struct tm *tmxp, ptr given_tzoff) {
       w_tzname = tz.StandardName;
     }
 
-    if (given_tzoff == Sfalse) {
+    {
       char *name = Swide_to_utf8(w_tzname);
       tz_name = Sstring_utf8(name, -1);
       free(name);
@@ -537,31 +581,23 @@ static long adjust_time_zone(ptr dtvec, struct tm *tmxp, ptr given_tzoff) {
   }
 #else
 # if defined(SOLARIS) || defined(sun)
-  tzoff = timezone;
+  /* `timezone` and `altzone` are seconds west of UTC: */
+  tzoff = (tmxp->tm_isdst > 0) ? -altzone : -timezone;
 # else
   tzoff = tmxp->tm_gmtoff;
 # endif
-  if (given_tzoff == Sfalse) {
 # if defined(__linux__) || defined(SOLARIS) || defined(sun)
-    /* Linux and Solaris set `tzname`: */
-    tz_name = Sstring_utf8(tzname[tmxp->tm_isdst], -1);
+  /* Linux and Solaris set `tzname`: */
+  tz_name = Sstring_utf8(tzname[tmxp->tm_isdst], -1);
 # else
-    /* BSD variants add `tm_zone` in `struct tm`: */
-    tz_name = Sstring_utf8(tmxp->tm_zone, -1);
+  /* BSD variants add `tm_zone` in `struct tm`: */
+  tz_name = Sstring_utf8(tmxp->tm_zone, -1);
 # endif
-  }
 #endif
 
-  if (given_tzoff == Sfalse)
-    use_tzoff = tzoff;
-  else
-    use_tzoff = (long)UNFIX(given_tzoff);
-
-  INITVECTIT(dtvec, dtvec_isdst) = ((given_tzoff == Sfalse) ? Sboolean(tmxp->tm_isdst) : Sfalse);
-  INITVECTIT(dtvec, dtvec_tzoff) = FIX(use_tzoff);
+  INITVECTIT(dtvec, dtvec_isdst) = Sboolean(tmxp->tm_isdst);
+  INITVECTIT(dtvec, dtvec_tzoff) = FIX(tzoff);
   INITVECTIT(dtvec, dtvec_tzname) = tz_name;
-
-  return tzoff;
 }
 
 /********  old real-time and cpu-time support  ********/
